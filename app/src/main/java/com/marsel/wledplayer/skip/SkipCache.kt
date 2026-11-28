@@ -44,14 +44,14 @@ class SkipCache(
         val c = o.getJSONObject("c")
         for (k in c.keys()) counts[k.toInt()] = c.getInt(k)
         SeriesInfo(
-            o.getInt("id"), o.getString("imdb"), o.getString("title"), if (o.isNull("y")) null else o.getInt("y"), counts,
+            o.getInt("id"), o.optString("imdb").takeIf { it.isNotEmpty() }, o.getString("title"), if (o.isNull("y")) null else o.getInt("y"), counts,
             o.optString("p").takeIf { it.isNotEmpty() }
         )
     }
 
     fun putSeries(key: String, info: SeriesInfo?) {
         write(key, info?.let {
-            JSONObject().put("id", it.kinopoiskId).put("imdb", it.imdbId).put("title", it.title)
+            JSONObject().put("id", it.kinopoiskId).put("imdb", it.imdbId ?: JSONObject.NULL).put("title", it.title)
                 .put("y", it.year ?: JSONObject.NULL)
                 .put("p", it.posterUrl ?: "")
                 .put("c", JSONObject().also { c -> it.seasonCounts.forEach { (s, n) -> c.put(s.toString(), n) } })
@@ -60,7 +60,7 @@ class SkipCache(
 
     // ---------- тайм-коды серии ----------
 
-    fun timelineKey(imdbId: String, season: Int, episode: Int): String = "t2:$imdbId:$season:$episode"
+    fun timelineKey(imdbId: String?, season: Int, episode: Int): String = "t2:${imdbId ?: "none"}:$season:$episode"
 
     fun getTimeline(key: String): Cached<SkipTimeline> = read(key, TIMELINE_TTL_MS) { v ->
         val o = v as? JSONObject ?: return@read null

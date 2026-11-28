@@ -56,7 +56,8 @@ data class SkipInput(
 class SkipEngine(
     private val cache: SkipCache,
     private val lookup: (title: String, year: Int?) -> SeriesLookupResult,
-    private val intro: (imdbId: String, season: Int, episode: Int) -> IntroResult,
+    // imdbId nullable — аниме без IMDb не будет иметь тайм-кодов (IntroSources требует imdb_id)
+    private val intro: (imdbId: String?, season: Int, episode: Int) -> IntroResult,
     private val runAsync: (() -> Unit) -> Unit,
     private val post: (() -> Unit) -> Unit,
     private val actions: SkipActions,
@@ -317,9 +318,15 @@ class SkipEngine(
         }
     }
 
-    private fun ensureTimeline(key: String, imdbId: String, season: Int, episode: Int) {
+    private fun ensureTimeline(key: String, imdbId: String?, season: Int, episode: Int) {
         if (tlState == Load.FAILED && now >= tlRetryAt) tlState = Load.NONE
         if (tlState != Load.NONE) return
+        // Нет IMDb — заставок/титров через IntroSources не будет, оставляем пусто
+        if (imdbId == null || imdbId.isBlank()) {
+            tlValue = null
+            tlState = Load.READY
+            return
+        }
         val cacheKey = cache.timelineKey(imdbId, season, episode)
         when (val c = cache.getTimeline(cacheKey)) {
             is Cached.Hit -> {

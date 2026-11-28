@@ -29,7 +29,7 @@ class SkipEngineTest {
     private var lookupCalls = 0
     private var sig = ""
     private var introCalls = 0
-    private var lastIntroArgs: Triple<String, Int, Int>? = null
+    private var lastIntroArgs: Triple<String?, Int, Int>? = null
     private var lookupResult: SeriesLookupResult = SeriesLookupResult.Found(
         SeriesInfo(1, "tt0944947", "Игра престолов", 2011, mapOf(1 to 10))
     )

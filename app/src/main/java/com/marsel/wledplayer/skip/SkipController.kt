@@ -26,7 +26,7 @@ class SkipController(
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
 
-    private val series = SeriesLookup(BuildConfig.KINOPOISK_TOKEN)
+    private val series = SeriesLookup(BuildConfig.KINOPOISK_TOKEN, BuildConfig.KINOPOISKDEV_TOKEN)
     private val overrides = OverridesSource(BuildConfig.OVERRIDES_URL, SharedPrefsStore(context, "skip_overrides"))
     // таблица качается отдельным потоком, чтобы медленная ссылка не держала поиск сериала
     private val overridesIo = Executors.newSingleThreadExecutor()

@@ -141,7 +141,10 @@ sealed interface IntroResult {
 /** Спрашивает TheIntroDB, при нехватке данных - IntroDB. Ключи не нужны. */
 class IntroSources {
 
-    fun fetch(imdbId: String, season: Int, episode: Int): IntroResult {
+    fun fetch(imdbId: String?, season: Int, episode: Int): IntroResult {
+        // Нет IMDb — базы заставок/титров не знают такой сериал
+        if (imdbId == null || imdbId.isBlank()) return IntroResult.NoData
+
         var failure: String? = null
 
         val first = when (val r = query(

@@ -8,7 +8,7 @@ import java.net.URLEncoder
 /** Сериал, найденный в Кинопоиске. seasonCounts: сезон -> число серий. */
 data class SeriesInfo(
     val kinopoiskId: Int,
-    val imdbId: String,
+    val imdbId: String?,   // null — Кинопоиск не знает IMDb (аниме, тайтлы без ссылки)
     val title: String,
     val year: Int?,
     val seasonCounts: Map<Int, Int>,
@@ -113,7 +113,10 @@ object KinopoiskParser {
 }
 
 /** Ищет сериал и его сезоны в Кинопоиске. Токен приходит из сборки (секрет GitHub или local.properties). */
-class SeriesLookup(private val token: String) {
+class SeriesLookup(
+    private val token: String,
+    private val devToken: String = ""
+) {
 
     /** override: строка из таблицы поправок. Тогда id берём из неё, а сезоны тоже, если они там заданы. */
     fun lookup(title: String, year: Int?, override: SeriesOverride? = null): SeriesLookupResult {
@@ -150,8 +153,11 @@ class SeriesLookup(private val token: String) {
                     poster = c.posterUrl
                 }
             }
-            if (!KinopoiskParser.isImdbId(imdb)) return SeriesLookupResult.NotFound
-
+            // Страховка: если Кинопоиск не знает imdbId, пробуем api.kinopoisk.dev
+            if (imdb == null) {
+                imdb = fetchImdbFromDev(one.kinopoiskId)
+            }
+            // imdbId может быть null (аниме без ссылки на IMDb) — это не ошибка, seasons грузятся по kinopoiskId
             val counts = override?.seasons ?: run {
                 val seasonsResp = SkipHttp.get("$BASE/v2.2/films/${one.kinopoiskId}/seasons", headers)
                 failure(seasonsResp.code)?.let { return it }
@@ -159,7 +165,7 @@ class SeriesLookup(private val token: String) {
             }
             if (counts.isEmpty()) return SeriesLookupResult.NotFound
 
-            SeriesLookupResult.Found(SeriesInfo(one.kinopoiskId, imdb!!, name, itemYear, counts, poster))
+            SeriesLookupResult.Found(SeriesInfo(one.kinopoiskId, imdb, name, itemYear, counts, poster))
         } catch (e: IOException) {
             SeriesLookupResult.Failed("нет сети: ${e.message}")
         }
@@ -174,5 +180,21 @@ class SeriesLookup(private val token: String) {
 
     private companion object {
         const val BASE = "https://kinopoiskapiunofficial.tech/api"
+        const val BASE_DEV = "https://api.kinopoisk.dev/v1.4"
+    }
+
+    /** Страховка: если unofficial API не знает imdbId, пробуем api.kinopoisk.dev (один запрос на тайтл). */
+    private fun fetchImdbFromDev(kinopoiskId: Int): String? {
+        if (devToken.isBlank()) return null
+        return try {
+            val r = SkipHttp.get("$BASE_DEV/movie/$kinopoiskId", mapOf("X-API-KEY" to devToken))
+            if (r.code in 200..299) {
+                val o = JSONObject(r.body)
+                val ext = o.optJSONObject("externalId")
+                ext?.optString("imdb")?.takeIf { it.isNotBlank() }
+            } else null
+        } catch (e: Exception) {
+            null
+        }
     }
 }
