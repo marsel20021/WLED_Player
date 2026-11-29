@@ -57,7 +57,14 @@ class SkipEngine(
     private val cache: SkipCache,
     private val lookup: (title: String, year: Int?) -> SeriesLookupResult,
     // imdbId nullable — аниме без IMDb не будет иметь тайм-кодов (IntroSources требует imdb_id)
-    private val intro: (imdbId: String?, season: Int, episode: Int) -> IntroResult,
+    private val intro: (
+        imdbId: String?,
+        kinopoiskId: Int?,
+        title: String,
+        year: Int?,
+        season: Int,
+        episode: Int
+    ) -> IntroResult,
     private val runAsync: (() -> Unit) -> Unit,
     private val post: (() -> Unit) -> Unit,
     private val actions: SkipActions,
@@ -179,7 +186,7 @@ class SkipEngine(
             tlApplied = false
             undo = null
         }
-        ensureTimeline(key, info.imdbId, season, episode)
+        ensureTimeline(key, info.imdbId, info.kinopoiskId, ctx.query.title, ctx.query.year, season, episode)
 
         val snap = SkipSnapshot(
             episodeKey = key,
@@ -318,16 +325,24 @@ class SkipEngine(
         }
     }
 
-    private fun ensureTimeline(key: String, imdbId: String?, season: Int, episode: Int) {
+    private fun ensureTimeline(
+        key: String,
+        imdbId: String?,
+        kinopoiskId: Int?,
+        title: String,
+        year: Int?,
+        season: Int,
+        episode: Int
+    ) {
         if (tlState == Load.FAILED && now >= tlRetryAt) tlState = Load.NONE
         if (tlState != Load.NONE) return
-        // Нет IMDb — заставок/титров через IntroSources не будет, оставляем пусто
-        if (imdbId == null || imdbId.isBlank()) {
+        // Нет IMDb и нет Кинопоиск ID — заставок/титров через IntroSources не будет, оставляем пусто
+        if (imdbId == null && kinopoiskId == null) {
             tlValue = null
             tlState = Load.READY
             return
         }
-        val cacheKey = cache.timelineKey(imdbId, season, episode)
+        val cacheKey = cache.timelineKey(imdbId ?: kinopoiskId?.toString(), season, episode)
         when (val c = cache.getTimeline(cacheKey)) {
             is Cached.Hit -> {
                 tlValue = c.value
@@ -338,7 +353,7 @@ class SkipEngine(
         }
         tlState = Load.LOADING
         runAsync {
-            val result = intro(imdbId, season, episode)
+            val result = intro(imdbId, kinopoiskId, title, year, season, episode)
             post { onTimeline(key, cacheKey, result) }
         }
     }

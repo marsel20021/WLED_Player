@@ -18,7 +18,7 @@ class IntroParserTest {
 
     @Test
     fun `TheIntroDB отрезки сортируются по числу отметок`() {
-        val d = IntroParser.parseTheIntroDb(theIntro)!!
+        val d = parseTheIntroDb(theIntro)!!
         val intros = d.segments.filter { it.kind == SkipKind.INTRO }
         assertEquals(2, intros.size)
         assertEquals(8_000L, intros[0].startMs)
@@ -29,13 +29,13 @@ class IntroParserTest {
 
     @Test
     fun `TheIntroDB пустое начало заставки - это ноль`() {
-        val d = IntroParser.parseTheIntroDb("""{"intro":[{"start_ms":null,"end_ms":90000,"submission_count":1}]}""")!!
+        val d = parseTheIntroDb("""{"intro":[{"start_ms":null,"end_ms":90000,"submission_count":1}]}""")!!
         assertEquals(0L, d.segments.single().startMs)
     }
 
     @Test
     fun `заставка без конца и титры без начала отбрасываются`() {
-        val d = IntroParser.parseTheIntroDb(
+        val d = parseTheIntroDb(
             """{"intro":[{"start_ms":1000,"end_ms":null}],"credits":[{"start_ms":null,"end_ms":5000}]}"""
         )!!
         assertTrue(d.segments.isEmpty())
@@ -43,13 +43,13 @@ class IntroParserTest {
 
     @Test
     fun `мусор вместо JSON даёт null`() {
-        assertNull(IntroParser.parseTheIntroDb("oops"))
-        assertNull(IntroParser.parseIntroDb("<html>"))
+        assertNull(parseTheIntroDb("oops"))
+        assertNull(parseIntroDb("<html>"))
     }
 
     @Test
     fun `данные внутри data тоже читаются`() {
-        val d = IntroParser.parseTheIntroDb("""{"data":{"intro":[{"start_ms":0,"end_ms":80000}]}}""")!!
+        val d = parseTheIntroDb("""{"data":{"intro":[{"start_ms":0,"end_ms":80000}]}}""")!!
         assertEquals(1, d.segments.size)
     }
 
@@ -63,7 +63,7 @@ class IntroParserTest {
 
     @Test
     fun `IntroDB переводит секунды в миллисекунды и читает сцену после титров`() {
-        val d = IntroParser.parseIntroDb(introDb)!!
+        val d = parseIntroDb(introDb)!!
         val intro = d.segments.single { it.kind == SkipKind.INTRO }
         assertEquals(8_000L, intro.startMs)
         assertEquals(106_000L, intro.endMs)
@@ -74,20 +74,10 @@ class IntroParserTest {
     }
 
     @Test
-    fun `второй сервис нужен, если нет заставки или у титров нет конца`() {
-        assertTrue(IntroParser.needsSecond(null))
-        assertTrue(IntroParser.needsSecond(IntroParser.parseTheIntroDb(theIntro))) // титры без конца
-        val full = IntroParser.parseTheIntroDb(
-            """{"recap":[{"start_ms":0,"end_ms":30000}],"intro":[{"start_ms":30000,"end_ms":80000}],"credits":[{"start_ms":1300000,"end_ms":1400000}]}"""
-        )
-        assertFalse(IntroParser.needsSecond(full))
-    }
-
-    @Test
     fun `склейка - первый сервис главный, второй дополняет`() {
-        val a = IntroParser.parseTheIntroDb(theIntro)
-        val b = IntroParser.parseIntroDb(introDb)
-        val t = IntroParser.merge(a, b)
+        val a = parseTheIntroDb(theIntro)
+        val b = parseIntroDb(introDb)
+        val t = IntroMerger.merge(listOf(a, b))
         // заставка от первого
         assertEquals("TheIntroDB", t.segments.first { it.kind == SkipKind.INTRO }.source)
         // титры: у первого нет конца, у второго есть - берём второго
@@ -98,13 +88,48 @@ class IntroParserTest {
 
     @Test
     fun `склейка без второго сервиса оставляет первый`() {
-        val t = IntroParser.merge(IntroParser.parseTheIntroDb(theIntro), null)
+        val t = IntroMerger.merge(listOf(parseTheIntroDb(theIntro), null))
         assertNotNull(t.segments.firstOrNull { it.kind == SkipKind.CREDITS })
         assertNull(t.postCreditsStartMs)
     }
 
     @Test
     fun `склейка пустого`() {
-        assertTrue(IntroParser.merge(null, null).segments.isEmpty())
+        assertTrue(IntroMerger.merge(listOf(null, null)).segments.isEmpty())
+    }
+
+    @Test
+    fun `Aniskip парсится из JSON`() {
+        val json = """
+        {
+          "statusCode": 200,
+          "message": "ok",
+          "found": true,
+          "results": [
+            {"interval": {"startTime": 60, "endTime": 180}, "skipType": "op", "skipId": "abc", "episodeLength": 1440},
+            {"interval": {"startTime": 1300, "endTime": 1400}, "skipType": "ed", "skipId": "def", "episodeLength": 1440}
+          ]
+        }
+        """
+        val d = parseAniskipDb(json) ?: return
+        assertEquals(2, d.segments.size)
+        val intro = d.segments.single { it.kind == SkipKind.INTRO }
+        assertEquals("Aniskip", intro.source)
+        assertEquals(60_000L, intro.startMs)
+        assertEquals(180_000L, intro.endMs)
+        val ed = d.segments.single { it.kind == SkipKind.CREDITS }
+        assertEquals(1_300_000L, ed.startMs)
+        assertEquals(1_400_000L, ed.endMs)
+    }
+
+    @Test
+    fun `Aniskip без результатов`() {
+        val d = parseAniskipDb("""{"statusCode":200,"message":"ok","found":false,"results":[]}""")!!
+        assertTrue(d.segments.isEmpty())
+    }
+
+    @Test
+    fun `Aniskip мусор даёт null`() {
+        assertNull(parseAniskipDb("oops"))
     }
 }

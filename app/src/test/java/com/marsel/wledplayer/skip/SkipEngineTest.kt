@@ -29,9 +29,9 @@ class SkipEngineTest {
     private var lookupCalls = 0
     private var sig = ""
     private var introCalls = 0
-    private var lastIntroArgs: Triple<String?, Int, Int>? = null
+    private var lastIntroArgs: List<Any?> = emptyList()
     private var lookupResult: SeriesLookupResult = SeriesLookupResult.Found(
-        SeriesInfo(1, "tt0944947", "Игра престолов", 2011, mapOf(1 to 10))
+        SeriesInfo(1, "tt0944947", "Игра престолов", null, mapOf(1 to 10))
     )
     private var introResult: IntroResult = IntroResult.Found(
         SkipTimeline(
@@ -42,11 +42,14 @@ class SkipEngineTest {
         )
     )
 
-    // Сеть выполняется сразу, ответ приходит сразу: так проще проверять
     private fun engine(cache: SkipCache = SkipCache(store) { 1_000_000_000L }) = SkipEngine(
         cache = cache,
         lookup = { _, _ -> lookupCalls++; lookupResult },
-        intro = { imdb, s, e -> introCalls++; lastIntroArgs = Triple(imdb, s, e); introResult },
+        intro = { imdbId, kinopoiskId, title, year, season, episode ->
+            introCalls++
+            lastIntroArgs = listOf(imdbId, kinopoiskId, title, year, season, episode)
+            introResult
+        },
         runAsync = { it() },
         post = { it() },
         actions = actions,
@@ -71,10 +74,6 @@ class SkipEngineTest {
         list, now
     )
 
-    /**
-     * Обычное воспроизведение с нуля: позиция и время идут вместе по секунде, без перемоток.
-     * Прыжок позиции решатель считает перемоткой человека, поэтому до нужного места идём шагами.
-     */
     private fun walk(
         e: SkipEngine,
         to: Long,
@@ -119,11 +118,11 @@ class SkipEngineTest {
     }
 
     @Test
-    fun `один сезон - плашки нет, заставка пропускается сама`() {
+    fun `один сезон - плашки нет, заставка пропускается sama`() {
         val e = engine()
         val ui0 = e.evaluate(input(0, 0))
         assertNull(ui0.seasonChoice)
-        assertEquals(Triple("tt0944947", 1, 3), lastIntroArgs)
+        assertEquals(listOf("tt0944947", 1, "игра престолов", null, 1, 3), lastIntroArgs)
         val ui = walk(e, 90_000, stop = { actions.seeks.isNotEmpty() })
         assertEquals(listOf(170_000L), actions.seeks)
         assertNotNull(ui.undo)
@@ -139,7 +138,7 @@ class SkipEngineTest {
 
     @Test
     fun `несколько сезонов - сначала плашка, кнопки нет, после выбора работает`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10, 3 to 8)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10, 3 to 8)))
         val e = engine()
         var ui = e.evaluate(input(100_000, 5_000))
         assertEquals(listOf(1, 2, 3), ui.seasonChoice!!.seasons)
@@ -150,7 +149,7 @@ class SkipEngineTest {
         e.pickSeason(2)
         ui = e.evaluate(input(100_000, 6_000))
         assertEquals(2, ui.seasonChoice!!.selected)
-        assertEquals(Triple("tt1", 2, 3), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "игра престолов", null, 2, 3), lastIntroArgs)
         ui = e.evaluate(input(100_000, 9_000))
         assertNotNull(ui.offer)
         assertEquals(1, lookupCalls)
@@ -158,34 +157,31 @@ class SkipEngineTest {
 
     @Test
     fun `выбор сезона держится всю сессию и не спрашивается заново при смене серии`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10)))
         val e = engine()
         e.evaluate(input(0, 0))
         e.pickSeason(2)
         assertEquals(2, e.evaluate(input(0, 1_000)).seasonChoice!!.selected)
-        // другая серия того же списка: сезон тот же, спрашивать не надо
         val ui = e.evaluate(input(0, 2_000, title = "5 серия", index = 4))
         assertEquals(2, ui.seasonChoice!!.selected)
-        assertEquals(Triple("tt1", 2, 5), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "игра престолов", null, 2, 5), lastIntroArgs)
     }
 
     @Test
     fun `новая сессия спрашивает сезон заново, а другой плейлист сбрасывает выбор`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10)))
         val e = engine()
         e.evaluate(input(0, 0))
         e.pickSeason(2)
-        // другой плейлист - выбор нужен заново
         val other = (1..8).map { "$it серия" }
         assertNull(e.evaluate(input(0, 2_000, list = other)).seasonChoice!!.selected)
-        // вышли из плеера: новый движок, на диске выбор не хранится
         val fresh = engine()
         assertNull(fresh.evaluate(input(0, 0)).seasonChoice!!.selected)
     }
 
     @Test
     fun `сезон можно сменить в любой момент и сразу виден`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10, 3 to 10)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10, 3 to 10)))
         val e = engine()
         e.evaluate(input(0, 0))
         e.pickSeason(1)
@@ -193,43 +189,42 @@ class SkipEngineTest {
         e.pickSeason(3)
         assertEquals(3, e.currentSeason)
         assertEquals(3, e.evaluate(input(0, 1_000)).seasonChoice!!.selected)
-        assertEquals(Triple("tt1", 3, 3), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "игра престолов", null, 3, 3), lastIntroArgs)
     }
 
     @Test
     fun `сезон назван в названии - переключатель есть, выбор человека главнее названия`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10)))
         val e = engine()
         val ui = e.evaluate(input(0, 0, title = "2 сезон 3 серия"))
         assertEquals(2, ui.seasonChoice!!.selected)
-        assertEquals(Triple("tt1", 2, 3), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "игра престолов", null, 2, 3), lastIntroArgs)
         e.pickSeason(1)
         assertEquals(1, e.evaluate(input(0, 1_000, title = "2 сезон 3 серия")).seasonChoice!!.selected)
-        assertEquals(Triple("tt1", 1, 3), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "игра престолов", null, 1, 3), lastIntroArgs)
     }
 
     @Test
-    fun `сериал не загрузился - экран получает об этом знак`() {
+    fun `сериал не загрузился - экран получает об этом znak`() {
         lookupResult = SeriesLookupResult.Failed("нет сети")
         val e = engine()
         assertEquals(true, e.evaluate(input(0, 0)).seasonsUnavailable)
         assertNull(e.currentSeason)
-        // сериал найден - знака нет
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", 2011, mapOf(1 to 10, 2 to 10)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Игра престолов", null, mapOf(1 to 10, 2 to 10)))
         val ok = engine()
         assertEquals(false, ok.evaluate(input(0, 0)).seasonsUnavailable)
     }
 
     @Test
     fun `номер серии не пересчитывается - запрос идёт как в названии`() {
-        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Аниме", 2020, mapOf(1 to 12, 2 to 12)))
+        lookupResult = SeriesLookupResult.Found(SeriesInfo(1, "tt1", "Аниме", null, mapOf(1 to 12, 2 to 12)))
         val e = engine()
         val list = (1..24).map { "$it серия" }
         val mk = { p: Long, n: Long -> input(p, n, title = "15 серия", movie = "Аниме", index = 14, list = list) }
         e.evaluate(mk(0, 0))
         e.pickSeason(2)
         e.evaluate(mk(0, 500))
-        assertEquals(Triple("tt1", 2, 15), lastIntroArgs)
+        assertEquals(listOf("tt1", 1, "аниме", null, 2, 15), lastIntroArgs)
         val ui = walk(e, 82_000, mk = mk)
         assertNotNull(ui.offer)
     }
@@ -267,7 +262,6 @@ class SkipEngineTest {
         e.evaluate(input(0, 0))
         e.evaluate(input(0, 5_000))
         assertEquals(1, lookupCalls)
-        // даже новый движок (перезапуск приложения) не спрашивает снова
         val e2 = engine(cache)
         e2.evaluate(input(0, 0))
         assertEquals(1, lookupCalls)
@@ -315,7 +309,7 @@ class SkipEngineTest {
         val e = engine()
         e.evaluate(input(0, 0, index = 2, title = "3 серия"))
         e.evaluate(input(0, 10_000, index = 3, title = "4 серия"))
-        assertEquals(Triple("tt0944947", 1, 4), lastIntroArgs)
+        assertEquals(listOf("tt0944947", 1, "игра престолов", null, 1, 4), lastIntroArgs)
         assertEquals(2, introCalls)
         assertEquals(1, lookupCalls)
     }
@@ -328,7 +322,6 @@ class SkipEngineTest {
         val t = lastWalkNow
         e.undo(t + 1_000)
         assertEquals(listOf(170_000L, 80_000L), actions.seeks)
-        // после возврата автоскипа заново нет: только кнопка вручную, когда пройдёт секунда
         e.evaluate(input(80_000, t + 1_500))
         e.evaluate(input(80_500, t + 2_000))
         val ui = e.evaluate(input(81_500, t + 3_000))

@@ -35,7 +35,9 @@ class SkipController(
     private val engine = SkipEngine(
         cache = SkipCache(SharedPrefsStore(context)),
         lookup = { title, year -> series.lookup(title, year, overrides.table.find(title)) },
-        intro = { imdb, season, episode -> sources.fetch(imdb, season, episode) },
+        intro = { imdbId, kinopoiskId, title, year, season, episode ->
+            sources.fetch(imdbId, kinopoiskId, title, year, season, episode)
+        },
         runAsync = { job ->
             io.execute {
                 try {
