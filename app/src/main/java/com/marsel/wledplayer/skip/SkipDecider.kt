@@ -108,6 +108,13 @@ class SkipDecider {
         if (seg == null) return idle()
         offeredKind = seg.kind
 
+        // Границы — догадка (перенесли с других серий): автоскип не делаем, только кнопка
+        if (seg.guessed) {
+            countdownKind = null
+            if (!s.allowHold) return idle()
+            return SkipStep(SkipOffer(seg.kind, 0f, 0, manual = true), null)
+        }
+
         if (seg.kind in done) {
             // Автоскипа нет, но кнопка остаётся, пока мы внутри. Пока человек мотает, её не показываем
             countdownKind = null

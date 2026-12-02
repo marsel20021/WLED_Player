@@ -30,12 +30,12 @@ class SkipController(
     private val overrides = OverridesSource(BuildConfig.OVERRIDES_URL, SharedPrefsStore(context, "skip_overrides"))
     // таблица качается отдельным потоком, чтобы медленная ссылка не держала поиск сериала
     private val overridesIo = Executors.newSingleThreadExecutor()
-    private val sources = IntroSources()
+    private val hub = TimecodeHub()
 
     private val engine = SkipEngine(
         cache = SkipCache(SharedPrefsStore(context)),
         lookup = { title, year -> series.lookup(title, year, overrides.table.find(title)) },
-        intro = { imdb, season, episode -> sources.fetch(imdb, season, episode) },
+        intro = { query -> hub.load(query) },
         runAsync = { job ->
             io.execute {
                 try {

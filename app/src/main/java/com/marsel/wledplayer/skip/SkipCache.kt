@@ -60,7 +60,8 @@ class SkipCache(
 
     // ---------- тайм-коды серии ----------
 
-    fun timelineKey(imdbId: String?, season: Int, episode: Int): String = "t2:${imdbId ?: "none"}:$season:$episode"
+    /** Ключ серии: сериал + сезон + серия. По IMDb не привязываемся — аниме бывает без него. */
+    fun timelineKey(seriesKey: String, season: Int, episode: Int): String = "t3:$seriesKey:$season:$episode"
 
     fun getTimeline(key: String): Cached<SkipTimeline> = read(key, TIMELINE_TTL_MS) { v ->
         val o = v as? JSONObject ?: return@read null

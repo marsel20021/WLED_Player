@@ -4,6 +4,8 @@ import com.marsel.wledplayer.media.PosterQuery
 import com.marsel.wledplayer.media.PosterTitle
 import java.security.MessageDigest
 
+import com.marsel.wledplayer.skip.sources.EpisodeQuery
+
 /** Что сейчас играет на ТВ. */
 data class PlaybackInfo(
     val title: String,
@@ -56,8 +58,8 @@ data class SkipInput(
 class SkipEngine(
     private val cache: SkipCache,
     private val lookup: (title: String, year: Int?) -> SeriesLookupResult,
-    // imdbId nullable — аниме без IMDb не будет иметь тайм-кодов (IntroSources требует imdb_id)
-    private val intro: (imdbId: String?, season: Int, episode: Int) -> IntroResult,
+    // Что известно про серию; null в imdbId не мешает: аниме ищутся по названию через Shikimori
+    private val intro: (EpisodeQuery) -> IntroResult,
     private val runAsync: (() -> Unit) -> Unit,
     private val post: (() -> Unit) -> Unit,
     private val actions: SkipActions,
@@ -179,7 +181,7 @@ class SkipEngine(
             tlApplied = false
             undo = null
         }
-        ensureTimeline(key, info.imdbId, season, episode)
+        ensureTimeline(key, info, season, episode, pb.durationMs)
 
         val snap = SkipSnapshot(
             episodeKey = key,
@@ -318,16 +320,10 @@ class SkipEngine(
         }
     }
 
-    private fun ensureTimeline(key: String, imdbId: String?, season: Int, episode: Int) {
+    private fun ensureTimeline(key: String, info: SeriesInfo, season: Int, episode: Int, durationMs: Long) {
         if (tlState == Load.FAILED && now >= tlRetryAt) tlState = Load.NONE
         if (tlState != Load.NONE) return
-        // Нет IMDb — заставок/титров через IntroSources не будет, оставляем пусто
-        if (imdbId == null || imdbId.isBlank()) {
-            tlValue = null
-            tlState = Load.READY
-            return
-        }
-        val cacheKey = cache.timelineKey(imdbId, season, episode)
+        val cacheKey = cache.timelineKey(cache.seriesKey(info.title, info.year), season, episode)
         when (val c = cache.getTimeline(cacheKey)) {
             is Cached.Hit -> {
                 tlValue = c.value
@@ -337,8 +333,17 @@ class SkipEngine(
             Cached.Miss -> Unit
         }
         tlState = Load.LOADING
+        val query = EpisodeQuery(
+            imdbId = info.imdbId,
+            kinopoiskId = info.kinopoiskId,
+            title = info.title,
+            year = info.year,
+            season = season,
+            episode = episode,
+            durationMs = durationMs
+        )
         runAsync {
-            val result = intro(imdbId, season, episode)
+            val result = intro(query)
             post { onTimeline(key, cacheKey, result) }
         }
     }

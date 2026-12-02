@@ -2,13 +2,18 @@ package com.marsel.wledplayer.skip
 
 enum class SkipKind { INTRO, RECAP, CREDITS }
 
-/** Отрезок, который можно пропустить. endMs = null значит "до конца серии". votes - сколько людей это разметили. */
+/**
+ * Отрезок, который можно пропустить. endMs = null значит "до конца серии".
+ * votes — сколько источников подтвердило границы. guessed — границы перенесены с других серий:
+ * по таким автоскип не делаем, показываем только кнопку.
+ */
 data class SkipSegment(
     val kind: SkipKind,
     val startMs: Long,
     val endMs: Long?,
     val votes: Int,
-    val source: String
+    val source: String,
+    val guessed: Boolean = false
 )
 
 /**
