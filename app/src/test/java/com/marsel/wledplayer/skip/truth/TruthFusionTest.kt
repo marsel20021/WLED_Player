@@ -9,10 +9,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Сборка истины: противоречия источников, дырки, догадки. */
+/** Сборка набора из ответов источников: без сравнений и усреднений. */
 class TruthFusionTest {
 
-    private val duration = 1_500_000L // 25 минут — как у серии аниме
+    private val duration = 1_500_000L // 25 минут
 
     private fun query(episode: Int = 1) = EpisodeQuery(
         imdbId = "tt0944947",
@@ -29,37 +29,36 @@ class TruthFusionTest {
         start: Long?,
         end: Long?,
         source: SourceId,
-        length: Long? = null,
         absent: Boolean = false
-    ) = Evidence(kind, start, end, source, votes = 0, episodeLengthMs = length, absent = absent)
+    ) = Evidence(kind, start, end, source, votes = 0, absent = absent)
 
     @Test
-    fun `два близких источника дают медиану границ, одиночный выброс остаётся в стороне`() {
+    fun `границы берутся у первого источника с данными, второй ничего не сдвигает`() {
         val evidence = listOf(
             ev(SkipKind.INTRO, 435_000, 536_000, SourceId.THE_INTRO_DB),
-            ev(SkipKind.INTRO, 437_000, 538_000, SourceId.INTRO_DB),
-            ev(SkipKind.INTRO, 600_000, 700_000, SourceId.ANI_SKIP)
+            ev(SkipKind.INTRO, 437_000, 538_000, SourceId.INTRO_DB)
         )
-        val intro = TruthFusion.fuse(query(), evidence).segments.single { it.kind == SkipKind.INTRO }
-        assertEquals(437_000L, intro.startMs)
-        assertEquals(538_000L, intro.endMs)
-        assertEquals(2, intro.confirmedBy)
+        val intro = TruthFusion.fuse(query(), evidence).segments.single()
+        assertEquals(435_000L, intro.startMs)
+        assertEquals(536_000L, intro.endMs)
+        assertEquals("TheIntroDB", intro.sources.first())
+        assertEquals(1, intro.confirmedBy)
     }
 
     @Test
-    fun `конец титров дотягивается от донора, провенанс при этом честный`() {
+    fun `дырка закрывается другим источником - конец титров берём у того, у кого он есть`() {
         val evidence = listOf(
             ev(SkipKind.CREDITS, 1_400_000, null, SourceId.THE_INTRO_DB),
             ev(SkipKind.CREDITS, 1_402_000, 1_499_000, SourceId.INTRO_DB)
         )
-        val credits = TruthFusion.fuse(query(), evidence).segments.single { it.kind == SkipKind.CREDITS }
-        assertEquals(1_499_000L, credits.endMs)
-        assertEquals(2, credits.confirmedBy)
-        assertEquals(2, credits.sources.size)
+        val credits = TruthFusion.fuse(query(), evidence).segments.single()
+        assertEquals(1_400_000L, credits.startMs) // начало от первого
+        assertEquals(1_499_000L, credits.endMs)   // конец дотянут от второго
+        assertTrue(credits.sources.contains("IntroDB"))
     }
 
     @Test
-    fun `если все источники говорят что рекапа нет, вида в таймлайне не будет`() {
+    fun `если источник сказал что сегмента нет, вида в таймлайне не будет`() {
         val evidence = listOf(
             ev(SkipKind.RECAP, 0, 0, SourceId.THE_INTRO_DB, absent = true),
             ev(SkipKind.INTRO, 30_000, 130_000, SourceId.THE_INTRO_DB)
@@ -71,30 +70,15 @@ class TruthFusionTest {
     }
 
     @Test
-    fun `запись от другой версии серии отбрасывается по длине`() {
+    fun `записи больше не фильтруются - что источник дал, то и берём`() {
+        // Разные версии серии у AniSkip (op и mixed-op) приходят как есть,
+        // выбор между ними делает сам источник, а не сборка
         val evidence = listOf(
-            ev(SkipKind.INTRO, 30_000, 130_000, SourceId.ANI_SKIP, length = 1_440_000),
-            ev(SkipKind.INTRO, 435_000, 536_000, SourceId.THE_INTRO_DB, length = duration)
+            ev(SkipKind.INTRO, 28_783, 118_783, SourceId.ANI_SKIP),
+            ev(SkipKind.INTRO, 435_000, 536_000, SourceId.THE_INTRO_DB)
         )
-        val intro = TruthFusion.fuse(query(), evidence).segments.single { it.kind == SkipKind.INTRO }
-        assertEquals(435_000L, intro.startMs)
-        assertEquals(1, intro.confirmedBy)
-    }
-
-    @Test
-    fun `пересказ обрезается по началу заставки`() {
-        val evidence = listOf(
-            ev(SkipKind.RECAP, 0, 60_000, SourceId.THE_INTRO_DB),
-            ev(SkipKind.INTRO, 45_000, 145_000, SourceId.THE_INTRO_DB)
-        )
-        val segments = TruthFusion.fuse(query(), evidence).segments
-        assertEquals(45_000L, segments.first { it.kind == SkipKind.RECAP }.endMs)
-    }
-
-    @Test
-    fun `титры в первой половине серии — не титры`() {
-        val evidence = listOf(ev(SkipKind.CREDITS, 200_000, 300_000, SourceId.INTRO_DB))
-        assertTrue(TruthFusion.fuse(query(), evidence).segments.isEmpty())
+        val intro = TruthFusion.fuse(query(), evidence).segments.single()
+        assertEquals(435_000L, intro.startMs) // первый источник в списке — TheIntroDB
     }
 
     @Test
