@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,25 +151,70 @@ class EpisodeStripFocusTest {
         val last = focusCard(s, s.strip.adapter!!.itemCount - 1)
         println("поиск вправо с ПОСЛЕДНЕЙ карточки -> ${where(s, last.focusSearch(View.FOCUS_RIGHT))}")
         println("поиск вверх с последней карточки -> ${where(s, last.focusSearch(View.FOCUS_UP))}")
-
-        assertNotNull(last.focusSearch(View.FOCUS_RIGHT))
+        // Штатный поиск фокуса вбок плеер больше не использует: клавиши гасит handleKey,
+        // а фокус двигает EpisodeStrip.moveFocus. Проверки — в тестах ниже.
     }
 
-    /** Правило из кода: вбок фокус из ленты не уходит ни на одном краю. */
+    /**
+     * Главный тест на баг из видео: удержание «вправо» не должно уводить фокус из ленты.
+     * Поток повторов эмулируется вызовами moveFocus — ровно то, что делает
+     * PlayerOverlay.handleKey на каждый ACTION_DOWN, включая повторы.
+     */
     @Test
-    fun sideways_search_never_leaves_the_strip() {
+    fun holding_right_keeps_focus_in_the_strip() {
         val s = scene()
-        for (pos in listOf(0, 1, s.strip.adapter!!.itemCount - 1)) {
-            val card = focusCard(s, pos)
-            for (dir in listOf(View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
-                val result = card.focusSearch(dir)
-                println("позиция $pos направление $dir -> ${where(s, result)}")
-                assertTrue(
-                    "поиск фокуса увёл из ленты (позиция $pos, направление $dir): ${where(s, result)}",
-                    result != null && s.strip.findContainingViewHolder(result) != null
-                )
-            }
+        focusCard(s, 0)
+
+        repeat(25) { step ->
+            s.strip.moveFocus(1)
+            // между повторами успевают пройти и раскладка, и отложенные попытки фокуса
+            idle()
+            measureAndLayout(s.root)
+            idle()
+
+            val focused = s.activity.currentFocus ?: s.root.findFocus()
+            println("повтор ${step + 1}: фокус = ${where(s, focused)}, позиция = ${s.strip.focusedPosition()}")
+            assertTrue(
+                "на повторе ${step + 1} фокус уехал из ленты: ${where(s, focused)}",
+                focused != null && s.strip.findContainingViewHolder(focused) != null
+            )
+            assertFalse("фокус оказался на плашке сезонов", focused === s.plate)
         }
+
+        assertEquals(
+            "за 25 повторов фокус должен дойти до 25-й карточки",
+            25,
+            s.strip.focusedPosition()
+        )
+    }
+
+    /** У края двигать некуда: moveFocus говорит false, фокус остаётся на последней карточке. */
+    @Test
+    fun at_the_last_card_move_returns_false_and_focus_stays() {
+        val s = scene()
+        val last = s.strip.adapter!!.itemCount - 1
+        focusCard(s, last)
+
+        assertFalse("с последней карточки вправо двигать некуда", s.strip.moveFocus(1))
+        idle()
+        measureAndLayout(s.root)
+        idle()
+
+        assertEquals("фокус должен остаться на последней карточке", last, s.strip.focusedPosition())
+        assertTrue("фокус уехал из ленты", s.strip.hasFocus())
+    }
+
+    /** Если фокус не в ленте (например, на плашке сезонов), лента его не трогает. */
+    @Test
+    fun move_does_nothing_when_focus_is_outside_the_strip() {
+        val s = scene()
+        s.plate.requestFocus()
+        idle()
+        assertTrue("плашка сезонов должна была получить фокус", s.plate.isFocused)
+
+        assertFalse("лента не должна двигать чужой фокус", s.strip.moveFocus(1))
+        assertFalse("лента не должна забирать фокус у плашки", s.strip.hasFocus())
+        assertTrue("фокус должен остаться на плашке", s.plate.isFocused)
     }
 
     /** Обновление списка (в плеере — на каждом обновлении состояния и при приходе кадров) не должно ронять фокус. */

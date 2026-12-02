@@ -445,6 +445,15 @@ class PlayerOverlay(
                     }
                     return true
                 }
+                // В ленте серий вбок ходим сами и гасим клавишу: фокус обязан остаться в ленте
+                // даже когда при удержании повторы приходят в момент перекладки карточек.
+                if (mode == Mode.EPISODES && strip.hasFocus()) {
+                    if (down) {
+                        scheduleHide()
+                        strip.moveFocus(if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                    }
+                    return true
+                }
                 if (down) scheduleHide()
                 return false
             }

@@ -34,7 +34,16 @@ class EpisodeStrip(
     private var items: List<EpisodeItem> = emptyList()
     private var currentIndex = -1
     private var currentFraction = 0f
+    /** Куда фокус уже переведён (или переводится): быстрые повторы не топчутся на месте. */
+    private var pendingPosition = -1
+    /** Где фокус был в последний раз: по этому месту его возвращаем при обновлении списка. */
+    private var lastFocusPosition = -1
     private val episodeAdapter = EpisodeAdapter()
+
+    private companion object {
+        const val FOCUS_ATTEMPTS = 20
+        const val FOCUS_RETRY_MS = 25L
+    }
 
     init {
         layoutManager = LinearLayoutManager(context, HORIZONTAL, false)
@@ -57,34 +66,80 @@ class EpisodeStrip(
 
     /**
      * Обновляет карточки и возвращает фокус на место.
-     * notifyDataSetChanged отцепляет вью карточки, из-за этого фокус теряется и убегает
-     * на сезоны что сверху, поэтому после обновления ставим фокус обратно на ту же серию.
+     * notifyDataSetChanged отцепляет вью карточки, поэтому фокус надо вернуть явно —
+     * но только если он был именно в ленте: иначе лента забирала бы фокус у плашки сезонов.
      */
     private fun refreshItems() {
-        val focused = findFocus()?.let { findContainingViewHolder(it)?.adapterPosition } ?: -1
+        val hadFocus = hasFocus()
+        // Позицию берём из фактического фокуса, а если он потерялся в момент перекладки —
+        // из последней известной: иначе список «утаскивал» бы фокус на текущую серию.
+        val focused = focusedPosition().let { if (it >= 0) it else lastFocusPosition }
         episodeAdapter.notifyDataSetChanged()
-        if (focused >= 0 && focused < items.size) {
-            post { findViewHolderForAdapterPosition(focused)?.itemView?.requestFocus() }
+        when {
+            hadFocus && focused in items.indices -> { pendingPosition = focused; post { focusAt(focused) } }
+            hadFocus -> focusCurrent()
         }
     }
 
-    /** Влево/Вправо не уводят фокус с ленты: на краях ничего не происходит (на плашку сезона идёт только Вверх). */
-    override fun focusSearch(focused: View, direction: Int): View? {
-        val next = super.focusSearch(focused, direction)
-        val sideways = direction == FOCUS_LEFT || direction == FOCUS_RIGHT
-        if (sideways && (next == null || findContainingViewHolder(next) == null)) return focused
-        return next
+    /** Позиция карточки, на которой сейчас фокус. -1 — фокус не в ленте. */
+    fun focusedPosition(): Int =
+        findFocus()?.let { findContainingViewHolder(it)?.adapterPosition } ?: -1
+
+    /**
+     * Двигает фокус на delta карточек внутри ленты. false — двигать некуда
+     * (фокус не в ленте или достигнут край), тогда вызывающий сам решает, что делать.
+     *
+     * Почему не через focusSearch: при удержании кнопки повторы приходят, пока RecyclerView
+     * ещё раскладывает карточки. Следующая вью в этот момент не привязана, штатный поиск
+     * фокуса не находит кандидата и фреймворк ищет фокус по всему окну — находит плашку
+     * сезонов, и фокус уезжает из ленты. Поэтому двигаем фокус сами и гасим клавишу.
+     */
+    fun moveFocus(delta: Int): Boolean {
+        if (items.isEmpty()) return false
+        val from = if (pendingPosition >= 0) pendingPosition else focusedPosition()
+        if (from < 0) return false
+        val target = (from + delta).coerceIn(0, items.size - 1)
+        if (target == from) return false
+        pendingPosition = target
+        lastFocusPosition = target
+        focusAt(target)
+        return true
+    }
+
+    /** Ставит фокус на карточку с указанной позицией, при необходимости подкручивая ленту. */
+    private fun focusAt(pos: Int, attempt: Int = 0) {
+        val holder = findViewHolderForAdapterPosition(pos)
+        if (holder != null) {
+            holder.itemView.requestFocus()
+            if (holder.itemView.isFocused) {
+                lastFocusPosition = pos
+                if (pendingPosition == pos) pendingPosition = -1
+                return
+            }
+        } else if (width > 0) {
+            if (attempt < 3) {
+                // карточка ещё не привязана: подкручиваем на одну карточку в нужную сторону
+                val from = focusedPosition().let { if (it >= 0) it else pendingPosition }
+                scrollBy(if (pos >= from) cardStep else -cardStep, 0)
+            } else {
+                // подкрутка не помогла — ставим карточку в начало видимой части
+                (layoutManager as LinearLayoutManager).scrollToPositionWithOffset(pos, paddingLeft)
+            }
+        }
+        if (attempt < FOCUS_ATTEMPTS) postDelayed({ focusAt(pos, attempt + 1) }, FOCUS_RETRY_MS)
     }
 
     /** Ставит фокус на текущую серию (после появления ленты на экране). */
-    fun focusCurrent(attempt: Int = 0) {
+    fun focusCurrent() {
         val pos = items.indexOfFirst { it.index == currentIndex }.coerceAtLeast(0)
-        (layoutManager as LinearLayoutManager).scrollToPositionWithOffset(pos, 0)
-        post {
-            val v = findViewHolderForAdapterPosition(pos)?.itemView
-            if (v != null) v.requestFocus() else if (attempt < 6) postDelayed({ focusCurrent(attempt + 1) }, 50)
-        }
+        pendingPosition = pos
+        lastFocusPosition = pos
+        (layoutManager as LinearLayoutManager).scrollToPositionWithOffset(pos, paddingLeft)
+        post { focusAt(pos) }
     }
+
+    /** Шаг одной карточки: ширина 320 + зазор 28. */
+    private val cardStep: Int get() = dz.i(348f)
 
     private inner class Card(
         val root: LinearLayout,
