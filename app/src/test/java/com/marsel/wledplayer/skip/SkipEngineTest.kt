@@ -46,7 +46,7 @@ class SkipEngineTest {
     private fun engine(cache: SkipCache = SkipCache(store) { 1_000_000_000L }) = SkipEngine(
         cache = cache,
         lookup = { _, _ -> lookupCalls++; lookupResult },
-        intro = { imdb, s, e -> introCalls++; lastIntroArgs = Triple(imdb, s, e); introResult },
+        intro = { q -> introCalls++; lastIntroArgs = Triple(q.imdbId, q.season, q.episode); introResult },
         runAsync = { it() },
         post = { it() },
         actions = actions,
