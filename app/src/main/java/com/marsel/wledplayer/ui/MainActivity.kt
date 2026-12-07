@@ -69,7 +69,10 @@ import com.marsel.wledplayer.audio.SmartAudioController
 import com.marsel.wledplayer.data.rawBooleanValue
 import com.marsel.wledplayer.data.rawStringValue
 import com.marsel.wledplayer.player.PlaybackIntentParser
+import com.marsel.wledplayer.player.PlayListCommand
+import com.marsel.wledplayer.player.PlayListCommandParser
 import com.marsel.wledplayer.player.PlaylistController
+import com.marsel.wledplayer.player.SeriesIds
 import com.marsel.wledplayer.skip.SkipController
 import com.marsel.wledplayer.skip.SkipKind
 import com.marsel.wledplayer.skip.SkipUiState
@@ -180,6 +183,11 @@ class MainActivity : AppCompatActivity() {
     // Название фильма (extra "title" от Vokino) и сводка extras - уходят на пульт для поиска постера
     private var movieTitle: String? = null
     private var intentInfo: String = ""
+
+    // Опознавательные знаки тайтла от Полки/пульта: избавляют от поиска сериала по названию
+    private var seriesIds: SeriesIds? = null
+    // Заголовки, с которыми собран текущий плеер: если Полка присылает другие, плеер пересобирается
+    private var currentHeaders: Map<String, String>? = null
 
     private lateinit var appPrefs: SharedPreferences
 
@@ -337,12 +345,58 @@ class MainActivity : AppCompatActivity() {
             returnResultRequested = incoming.returnResult
             movieTitle = incoming.movieTitle
             intentInfo = incoming.intentInfo
+            currentHeaders = incoming.headers
             controller.start(player!!, incoming)
         }
 
         player?.let { p ->
             skipController = SkipController(this, p, appPrefs, { movieTitle }) { renderSkip(it) }.also { it.start() }
         }
+    }
+
+    /**
+     * Открыть плейлист, присланный Полкой или пультом.
+     * Заголовки в ExoPlayer задаются на весь плеер, поэтому если пришёл другой набор — пересобираем плеер.
+     */
+    private fun applyPlayList(cmd: PlayListCommand) {
+        val want = cmd.playlist.headers
+        if (!want.isNullOrEmpty() && want != currentHeaders) {
+            rebuildPlayerWithHeaders(want)
+        }
+        movieTitle = cmd.playlist.movieTitle ?: movieTitle
+        seriesIds = cmd.ids
+        intentInfo = cmd.playlist.intentInfo
+        val p = player ?: return
+        playlistController?.start(p, cmd.playlist)
+        overlay.hide()
+    }
+
+    /** Пересобрать плеер с новыми заголовками, сохранив подсветку, звук и пропуск. */
+    private fun rebuildPlayerWithHeaders(headers: Map<String, String>) {
+        val old = player
+        val bufferSec = rawStringValue(appPrefs, "buffer_size_sec", "50").toIntOrNull() ?: 50
+        val fresh = playlistController?.buildPlayer(headers, bufferSec) ?: return
+        currentHeaders = headers
+
+        playerViewTexture.player = null
+        playerViewSurface.player = null
+        ambilightController.attachPlayer(fresh)
+        player = fresh
+        playerViewTexture.player = fresh
+        updatePlayerSurfaceMode()
+
+        if (rawBooleanValue(appPrefs, "smart_audio_enabled", true)) {
+            fresh.audioSessionId?.let { smartAudioController.attachTo(it) }
+        }
+
+        skipController?.stop()
+        skipController = SkipController(this, fresh, appPrefs, { movieTitle }) { renderSkip(it) }.also { it.start() }
+        old?.release()
+    }
+
+    /** JSONObject.put не любит null: пишем JSONObject.NULL, чтобы ключ был виден получателю. */
+    private fun JSONObject.putNullable(key: String, value: Any?) {
+        put(key, value ?: JSONObject.NULL)
     }
 
     /** Кнопка пропуска (или «Вернуть» после прыжка): то же, что нажатие OK на пульте. */
@@ -639,6 +693,16 @@ class MainActivity : AppCompatActivity() {
                                 state.put("movieTitle", movieTitle ?: "")
                                 state.put("intentInfo", intentInfo)
                                 state.put("currentIndex", player?.currentMediaItemIndex ?: 0)
+                                // Что именно смотрится — чтобы Полка сама отмечала серию, без ручных нажатий
+                                state.put("mediaItemCount", player?.mediaItemCount ?: 0)
+                                state.put("seriesTitle", movieTitle ?: "")
+                                state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season)
+                                state.putNullable("episode", EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
+                                state.putNullable("kinopoiskId", skipController?.currentSeries?.kinopoiskId ?: seriesIds?.kinopoiskId)
+                                state.putNullable("imdbId", skipController?.currentSeries?.imdbId ?: seriesIds?.imdbId)
+                                state.putNullable("translation", seriesIds?.translation)
+                                state.putNullable("origin", seriesIds?.origin)
+                                state.put("ended", player?.playbackState == Player.STATE_ENDED)
                             }
                             try {
                                 send(Frame.Text(state.toString()))
@@ -678,6 +742,10 @@ class MainActivity : AppCompatActivity() {
 
                                 msg?.let { json ->
                                     when (json.optString("action")) {
+                                        // Полка или пульт присылают готовый плейлист: открываем и играем
+                                        "playList" -> withContext(Dispatchers.Main) {
+                                            PlayListCommandParser.parse(json)?.let { applyPlayList(it) }
+                                        }
                                         "playPause" -> withContext(Dispatchers.Main) {
                                             if (player?.isPlaying == true) player?.pause() else player?.play()
                                         }
