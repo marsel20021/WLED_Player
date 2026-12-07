@@ -233,49 +233,80 @@ class MainActivity : AppCompatActivity() {
         }
         // --------------------------------------
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        supportActionBar?.hide()
-        hideSystemBars()
-        setContentView(R.layout.activity_main)
+        // Сервер поднимаем ПЕРВЫМ: тогда /logcat и /crash доступны даже если дальше что-то упадёт.
+        // Это не меняет работу плеера, только добавляет возможность прочитать ошибку без ADB.
+        runCatching { startRemoteServer() }
 
-        playerViewTexture = findViewById(R.id.playerViewTexture)
-        playerViewSurface = findViewById(R.id.playerViewSurface)
-        overlay = PlayerOverlay(this, findViewById<FrameLayout>(R.id.overlayRoot), overlayActions)
+        // Дальше — запуск плеера. Любая ошибка здесь больше не убивает приложение молча:
+        // показываем её на экране и кладём в /crash, чтобы можно было починить.
+        try {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            supportActionBar?.hide()
+            hideSystemBars()
+            setContentView(R.layout.activity_main)
 
-        ambilightController = AmbilightController(this, playerViewTexture, appPrefs)
-        playlistController = PlaylistController(this)
+            playerViewTexture = findViewById(R.id.playerViewTexture)
+            playerViewSurface = findViewById(R.id.playerViewSurface)
+            overlay = PlayerOverlay(this, findViewById<FrameLayout>(R.id.overlayRoot), overlayActions)
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                // Идёт отсчёт автопропуска - «назад» отменяет его (кнопка останется)
-                val offer = skipController?.state?.offer
-                if (offer != null && !offer.manual) {
-                    skipController?.cancel()
-                    return
+            ambilightController = AmbilightController(this, playerViewTexture, appPrefs)
+            playlistController = PlaylistController(this)
+
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    // Идёт отсчёт автопропуска - «назад» отменяет его (кнопка останется)
+                    val offer = skipController?.state?.offer
+                    if (offer != null && !offer.manual) {
+                        skipController?.cancel()
+                        return
+                    }
+                    // 1) Меню или лента на экране - «назад» прячет их.
+                    // 2) Ничего нет - первое «назад» просит подтверждение, второе (в течение 2 с) закрывает плеер.
+                    if (overlay.mode != PlayerOverlay.Mode.HIDDEN) {
+                        overlay.hide()
+                        return
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastBackPressAt <= EXIT_CONFIRM_MS) {
+                        playlistController?.finishOnUserExit(player, returnResultRequested)
+                    } else {
+                        lastBackPressAt = now
+                        Toast.makeText(this@MainActivity, "Нажмите «назад» ещё раз для выхода", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                // 1) Меню или лента на экране - «назад» прячет их.
-                // 2) Ничего нет - первое «назад» просит подтверждение, второе (в течение 2 с) закрывает плеер.
-                if (overlay.mode != PlayerOverlay.Mode.HIDDEN) {
-                    overlay.hide()
-                    return
-                }
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastBackPressAt <= EXIT_CONFIRM_MS) {
-                    playlistController?.finishOnUserExit(player, returnResultRequested)
-                } else {
-                    lastBackPressAt = now
-                    Toast.makeText(this@MainActivity, "Нажмите «назад» ещё раз для выхода", Toast.LENGTH_SHORT).show()
-                }
+            })
+
+            registerScreenOffReceiver()
+
+            initializePlayer(intent)
+            uiHandler.post(uiTick)
+            ambilightController.start()
+            AppUpdater(this).check()
+        } catch (t: Throwable) {
+            reportStartupFailure(t)
+        }
+    }
+
+    /**
+     * Показать ошибку запуска прямо на экране телевизора и сохранить её для /crash.
+     * Нужно потому, что на телевизоре нет ADB: иначе причину не узнать.
+     */
+    private fun reportStartupFailure(t: Throwable) {
+        val trace = android.util.Log.getStackTraceString(t)
+        android.util.Log.e("WledPlayer", "ошибка запуска: $trace")
+        runCatching { appPrefs.edit().putString("last_crash_log", "ЗАПУСК:\n$trace").commit() }
+        runCatching {
+            val view = android.widget.TextView(this).apply {
+                text = "Ошибка запуска WLED Player\n\n$trace"
+                textSize = 13f
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.BLACK)
+                setPadding(48, 48, 48, 48)
+                isVerticalScrollBarEnabled = true
             }
-        })
-
-        registerScreenOffReceiver()
-
-        initializePlayer(intent)
-        uiHandler.post(uiTick)
-        ambilightController.start()
-        AppUpdater(this).check()
-        startRemoteServer()
+            val scroll = android.widget.ScrollView(this).apply { addView(view) }
+            setContentView(scroll)
+        }
     }
 
     private fun updatePlayerSurfaceMode() {
@@ -359,16 +390,21 @@ class MainActivity : AppCompatActivity() {
      * Заголовки в ExoPlayer задаются на весь плеер, поэтому если пришёл другой набор — пересобираем плеер.
      */
     private fun applyPlayList(cmd: PlayListCommand) {
-        val want = cmd.playlist.headers
-        if (!want.isNullOrEmpty() && want != currentHeaders) {
-            rebuildPlayerWithHeaders(want)
+        // Ни одна ошибка в новой команде не должна ронять плеер: он должен работать как раньше
+        runCatching {
+            val want = cmd.playlist.headers
+            if (!want.isNullOrEmpty() && want != currentHeaders) {
+                rebuildPlayerWithHeaders(want)
+            }
+            movieTitle = cmd.playlist.movieTitle ?: movieTitle
+            seriesIds = cmd.ids
+            intentInfo = cmd.playlist.intentInfo
+            val p = player ?: return@runCatching
+            playlistController?.start(p, cmd.playlist)
+            overlay.hide()
+        }.onFailure { e ->
+            android.util.Log.w("WledPlayer", "playList не открылся: ${e.message}", e)
         }
-        movieTitle = cmd.playlist.movieTitle ?: movieTitle
-        seriesIds = cmd.ids
-        intentInfo = cmd.playlist.intentInfo
-        val p = player ?: return
-        playlistController?.start(p, cmd.playlist)
-        overlay.hide()
     }
 
     /** Пересобрать плеер с новыми заголовками, сохранив подсветку, звук и пропуск. */
@@ -392,13 +428,6 @@ class MainActivity : AppCompatActivity() {
         skipController?.stop()
         skipController = SkipController(this, fresh, appPrefs, { movieTitle }) { renderSkip(it) }.also { it.start() }
         old?.release()
-    }
-
-    /** Число, которое Полка прислала в плейлисте вместе с серией (если прислала). */
-    private fun itemExtraInt(key: String): Int? {
-        val extras = player?.currentMediaItem?.mediaMetadata?.extras ?: return null
-        val value = extras.getInt(key, 0)
-        return value.takeIf { it > 0 }
     }
 
     /** JSONObject.put не любит null: пишем JSONObject.NULL, чтобы ключ был виден получателю. */
@@ -700,16 +729,19 @@ class MainActivity : AppCompatActivity() {
                                 state.put("movieTitle", movieTitle ?: "")
                                 state.put("intentInfo", intentInfo)
                                 state.put("currentIndex", player?.currentMediaItemIndex ?: 0)
-                                // Что именно смотрится — чтобы Полка сама отмечала серию, без ручных нажатий
-                                state.put("mediaItemCount", player?.mediaItemCount ?: 0)
-                                state.put("seriesTitle", movieTitle ?: "")
-                                state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season ?: itemExtraInt("polka.season"))
-                                state.putNullable("episode", itemExtraInt("polka.episode") ?: EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
-                                state.putNullable("kinopoiskId", skipController?.currentSeries?.kinopoiskId ?: seriesIds?.kinopoiskId)
-                                state.putNullable("imdbId", skipController?.currentSeries?.imdbId ?: seriesIds?.imdbId)
-                                state.putNullable("translation", seriesIds?.translation)
-                                state.putNullable("origin", seriesIds?.origin)
-                                state.put("ended", player?.playbackState == Player.STATE_ENDED)
+                                // Что именно смотрится — чтобы Полка сама отмечала серию, без ручных нажатий.
+                                // Всё в try: ни одно новое поле не должно уронить плеер.
+                                runCatching {
+                                    state.put("mediaItemCount", player?.mediaItemCount ?: 0)
+                                    state.put("seriesTitle", movieTitle ?: "")
+                                    state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season)
+                                    state.putNullable("episode", EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
+                                    state.putNullable("kinopoiskId", skipController?.currentSeries?.kinopoiskId ?: seriesIds?.kinopoiskId)
+                                    state.putNullable("imdbId", skipController?.currentSeries?.imdbId ?: seriesIds?.imdbId)
+                                    state.putNullable("translation", seriesIds?.translation)
+                                    state.putNullable("origin", seriesIds?.origin)
+                                    state.put("ended", player?.playbackState == Player.STATE_ENDED)
+                                }
                             }
                             try {
                                 send(Frame.Text(state.toString()))

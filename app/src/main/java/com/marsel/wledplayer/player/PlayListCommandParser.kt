@@ -63,28 +63,25 @@ object PlayListCommandParser {
             val item = itemsArray.optJSONObject(i) ?: continue
             val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
             val name = item.optString("name").takeIf { it.isNotBlank() }
-            // Номера приходят цифрами — тогда плееру не надо разбирать название.
-            // Название серии и картинка тоже могут прийти: используем их как есть.
+            // Номера могут прийти цифрами — тогда собираем имя сами, чтобы плеер понял серию.
+            // Ничего лишнего в MediaMetadata не кладём: только название и картинка.
             val season = item.optInt("season").takeIf { it > 0 }
             val episode = item.optInt("episode").takeIf { it > 0 }
-            val epTitle = item.optString("title").takeIf { it.isNotBlank() }
-            val image = item.optString("image").takeIf { it.isNotBlank() }
+            val image = item.optString("image").takeIf { it.isNotBlank() && it != "null" }
+            val label = name ?: if (episode != null) {
+                "S%02dE%02d".format(season ?: 1, episode)
+            } else {
+                null
+            }
 
-            val extras = android.os.Bundle().apply {
-                season?.let { putInt("polka.season", it) }
-                episode?.let { putInt("polka.episode", it) }
-                putString("polka.uri", uri)
+            val meta = MediaMetadata.Builder().setTitle(label)
+            if (image != null) {
+                runCatching { meta.setArtworkUri(Uri.parse(image)) }
             }
             items.add(
                 MediaItem.Builder()
                     .setUri(Uri.parse(uri))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(name)
-                            .setArtworkUri(image?.let { Uri.parse(it) })
-                            .setExtras(extras)
-                            .build()
-                    )
+                    .setMediaMetadata(meta.build())
                     .build()
             )
         }
