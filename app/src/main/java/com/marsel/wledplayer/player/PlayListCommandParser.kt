@@ -63,11 +63,27 @@ object PlayListCommandParser {
             val item = itemsArray.optJSONObject(i) ?: continue
             val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
             val name = item.optString("name").takeIf { it.isNotBlank() }
+            // Номера приходят цифрами — тогда плееру не надо разбирать название.
+            // Название серии и картинка тоже могут прийти: используем их как есть.
+            val season = item.optInt("season").takeIf { it > 0 }
+            val episode = item.optInt("episode").takeIf { it > 0 }
+            val epTitle = item.optString("title").takeIf { it.isNotBlank() }
+            val image = item.optString("image").takeIf { it.isNotBlank() }
+
+            val extras = android.os.Bundle().apply {
+                season?.let { putInt("polka.season", it) }
+                episode?.let { putInt("polka.episode", it) }
+                putString("polka.uri", uri)
+            }
             items.add(
                 MediaItem.Builder()
                     .setUri(Uri.parse(uri))
                     .setMediaMetadata(
-                        MediaMetadata.Builder().setTitle(name).build()
+                        MediaMetadata.Builder()
+                            .setTitle(name)
+                            .setArtworkUri(image?.let { Uri.parse(it) })
+                            .setExtras(extras)
+                            .build()
                     )
                     .build()
             )

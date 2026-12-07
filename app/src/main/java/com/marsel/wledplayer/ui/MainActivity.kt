@@ -394,6 +394,13 @@ class MainActivity : AppCompatActivity() {
         old?.release()
     }
 
+    /** Число, которое Полка прислала в плейлисте вместе с серией (если прислала). */
+    private fun itemExtraInt(key: String): Int? {
+        val extras = player?.currentMediaItem?.mediaMetadata?.extras ?: return null
+        val value = extras.getInt(key, 0)
+        return value.takeIf { it > 0 }
+    }
+
     /** JSONObject.put не любит null: пишем JSONObject.NULL, чтобы ключ был виден получателю. */
     private fun JSONObject.putNullable(key: String, value: Any?) {
         put(key, value ?: JSONObject.NULL)
@@ -696,8 +703,8 @@ class MainActivity : AppCompatActivity() {
                                 // Что именно смотрится — чтобы Полка сама отмечала серию, без ручных нажатий
                                 state.put("mediaItemCount", player?.mediaItemCount ?: 0)
                                 state.put("seriesTitle", movieTitle ?: "")
-                                state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season)
-                                state.putNullable("episode", EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
+                                state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season ?: itemExtraInt("polka.season"))
+                                state.putNullable("episode", itemExtraInt("polka.episode") ?: EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
                                 state.putNullable("kinopoiskId", skipController?.currentSeries?.kinopoiskId ?: seriesIds?.kinopoiskId)
                                 state.putNullable("imdbId", skipController?.currentSeries?.imdbId ?: seriesIds?.imdbId)
                                 state.putNullable("translation", seriesIds?.translation)
