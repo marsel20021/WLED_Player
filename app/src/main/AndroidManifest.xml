@@ -15,14 +15,14 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:banner="@mipmap/ic_launcher"
-        android:label="WLED Player"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".ui.MainActivity"
             android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode">
@@ -51,7 +51,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".SettingsActivity" android:theme="@style/Theme.AppCompat.DayNight" />
+        <activity android:name=".ui.SettingsActivity" android:theme="@style/Theme.WLEDPlayer.Settings" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

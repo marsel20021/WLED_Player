@@ -11,7 +11,8 @@
         android:id="@+id/playerViewTexture"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        app:use_controller="true"
+        app:use_controller="false"
+        android:focusable="false"
         app:show_buffering="always"
         app:resize_mode="fit"
         app:surface_type="texture_view" />
@@ -22,26 +23,17 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone"
-        app:use_controller="true"
+        app:use_controller="false"
+        android:focusable="false"
         app:show_buffering="always"
         app:resize_mode="fit"
         app:surface_type="surface_view" />
 
-    <Button
-        android:id="@+id/btnSettings"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_margin="16dp"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="8dp"
-        android:text="⚙ WLED"
-        android:backgroundTint="#80000000"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp"
-        android:elevation="0dp"
-        android:stateListAnimator="@null"
-        android:focusable="true"
-        android:focusableInTouchMode="true" />
+    <!-- Всё, что рисуется поверх видео: меню, лента серий, кнопка пропуска. Собирается в коде (PlayerOverlay) -->
+    <FrameLayout
+        android:id="@+id/overlayRoot"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false" />
 
 </FrameLayout>
