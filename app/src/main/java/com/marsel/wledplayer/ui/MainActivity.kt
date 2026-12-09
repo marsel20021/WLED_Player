@@ -402,7 +402,7 @@ class MainActivity : AppCompatActivity() {
             }
             movieTitle = cmd.playlist.movieTitle ?: movieTitle
             seriesIds = cmd.ids
-            fromPolka = true          # дальше кадры и сезоны — забота Полки
+            fromPolka = true          // дальше кадры и сезоны — забота Полки
             intentInfo = cmd.playlist.intentInfo
             val p = player ?: return@runCatching
             playlistController?.start(p, cmd.playlist)
