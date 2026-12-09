@@ -4,6 +4,7 @@ import com.marsel.wledplayer.media.PosterQuery
 import com.marsel.wledplayer.media.PosterTitle
 import java.security.MessageDigest
 
+import com.marsel.wledplayer.player.SeriesIds
 import com.marsel.wledplayer.skip.sources.EpisodeQuery
 
 /** Что сейчас играет на ТВ. */
@@ -47,7 +48,12 @@ data class SkipInput(
     /** Пропускать ли пересказ (настройка). */
     val allowRecap: Boolean = true,
     /** Держать кнопку пропуска внутри отрезка после перемотки (настройка). */
-    val allowHold: Boolean = true
+    val allowHold: Boolean = true,
+    /**
+     * id тайтла, если плейлист пришёл с Полки. Пусто (Вокино, пульт) — работаем как раньше:
+     * ищем сериал по названию.
+     */
+    val seriesIds: SeriesIds? = null
 )
 
 /**
@@ -149,7 +155,7 @@ class SkipEngine(
             epKey = null
         }
 
-        ensureSeries(sid, ctx.query)
+        ensureSeries(sid, ctx.query, input.seriesIds, input.playlist.size)
         val info = series
         if (seriesState != Load.READY || info == null) {
             lastSnap = null
@@ -271,7 +277,24 @@ class SkipEngine(
         undo = fire.returnToMs?.let { Undo(fire.kind, it, now + UNDO_MS) }
     }
 
-    private fun ensureSeries(sid: String, q: PosterQuery) {
+    private fun ensureSeries(sid: String, q: PosterQuery, ids: SeriesIds?, episodeCount: Int) {
+        // Полка присылает id вместе с плейлистом — искать по названию не нужно вовсе.
+        // Именно этот поиск и был главным источником промахов (одноимённые сериалы, ремейки,
+        // разные годы). Вокино id не присылает, поэтому там всё работает ровно как раньше.
+        if (ids != null && !ids.isEmpty) {
+            val season = ids.season?.takeIf { it > 0 } ?: 1
+            series = SeriesInfo(
+                kinopoiskId = ids.kinopoiskId ?: 0,
+                imdbId = ids.imdbId,
+                title = q.title,
+                year = q.year,
+                seasonCounts = mapOf(season to episodeCount)
+            )
+            seriesState = Load.READY
+            seriesFails = 0
+            log("сериал взят из id Полки: kp=${ids.kinopoiskId ?: 0} imdb=${ids.imdbId ?: "-"} сезон=$season")
+            return
+        }
         if (seriesState == Load.FAILED && now >= seriesRetryAt) seriesState = Load.NONE
         if (seriesState != Load.NONE) return
         val cacheKey = cache.seriesKey(q.title, q.year) + (seriesSig?.takeIf { it.isNotEmpty() }?.let { "|o$it" } ?: "")

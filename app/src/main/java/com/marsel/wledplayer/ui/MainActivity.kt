@@ -379,13 +379,16 @@ class MainActivity : AppCompatActivity() {
         if (incoming != null) {
             returnResultRequested = incoming.returnResult
             movieTitle = incoming.movieTitle
+            // Вокино id не присылает: сбрасываем, чтобы чужой id от прошлой сессии Полки
+            // не подменил поиск. Путь Вокино работает ровно как раньше.
+            seriesIds = null
             intentInfo = incoming.intentInfo
             currentHeaders = incoming.headers
             controller.start(player!!, incoming)
         }
 
         player?.let { p ->
-            skipController = SkipController(this, p, appPrefs, { movieTitle }) { renderSkip(it) }.also { it.start() }
+            skipController = SkipController(this, p, appPrefs, { movieTitle }, seriesIds = { seriesIds }) { renderSkip(it) }.also { it.start() }
         }
     }
 
@@ -433,7 +436,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         skipController?.stop()
-        skipController = SkipController(this, fresh, appPrefs, { movieTitle }) { renderSkip(it) }.also { it.start() }
+        skipController = SkipController(this, fresh, appPrefs, { movieTitle }, seriesIds = { seriesIds }) { renderSkip(it) }.also { it.start() }
         old?.release()
     }
 

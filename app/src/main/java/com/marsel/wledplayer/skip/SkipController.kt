@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
 import com.marsel.wledplayer.BuildConfig
+import com.marsel.wledplayer.player.SeriesIds
 import java.util.concurrent.Executors
 
 /**
@@ -21,6 +22,8 @@ class SkipController(
     private val player: ExoPlayer,
     private val prefs: SharedPreferences,
     private val movieTitle: () -> String?,
+    /** id тайтла от Полки: пусто для Вокино и пульта. */
+    private val seriesIds: () -> SeriesIds? = { null },
     private val onState: (SkipUiState) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -128,7 +131,8 @@ class SkipController(
             playlist = titles,
             nowMs = now(),
             allowRecap = prefs.getBoolean(KEY_RECAP, true),
-            allowHold = prefs.getBoolean(KEY_HOLD, true)
+            allowHold = prefs.getBoolean(KEY_HOLD, true),
+            seriesIds = seriesIds()
         )
     }
 
