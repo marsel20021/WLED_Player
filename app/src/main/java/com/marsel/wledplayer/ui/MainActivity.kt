@@ -402,7 +402,9 @@ class MainActivity : AppCompatActivity() {
             }
             movieTitle = cmd.playlist.movieTitle ?: movieTitle
             seriesIds = cmd.ids
-            fromPolka = true          // дальше кадры и сезоны — забота Полки
+            // Сезон приходит от Полки достоверно, поэтому свой диалог «какой это сезон»
+            // и свою строку сезонов не показываем. Кадры серий при этом грузим сами.
+            fromPolka = true
             intentInfo = cmd.playlist.intentInfo
             val p = player ?: return@runCatching
             playlistController?.start(p, cmd.playlist)
@@ -471,6 +473,7 @@ class MainActivity : AppCompatActivity() {
 
         // Сезон не удалось определить: спрашиваем один раз для этого списка серий
         val choice = state.seasonChoice
+        // Полка сказала сезон — спрашивать «какой это сезон» не нужно
         if (choice != null && choice.selected == null && !fromPolka) {
             val key = choice.seasons.joinToString(",")
             if (seasonDialogFor != key && seasonDialog?.isShowing != true && !isFinishing) {
@@ -487,8 +490,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Когда стал известен сериал и сезон - один раз грузим кадры серий. */
     private fun maybeLoadFrames() {
-        // Полка отдаёт серии и кадры сама — сами не ходим
-        if (fromPolka) return
+        // Кадры серий плеер грузит сам: он самодостаточный, Полка их не передаёт
         val c = skipController ?: return
         val info = c.currentSeries ?: return
         val season = c.currentSeason ?: return
@@ -569,6 +571,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Сезоны сериала для плашки-переключателя над лентой
+        // На пути Полки сезон известен точно — свой переключатель не рисуем
         val seasonList = if (fromPolka) emptyList()
                          else skipController?.currentSeries?.seasonCounts?.keys?.sorted().orEmpty()
         overlay.setSeasons(seasonList, skipController?.currentSeason,
