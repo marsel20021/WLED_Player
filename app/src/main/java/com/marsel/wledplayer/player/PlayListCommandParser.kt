@@ -3,6 +3,7 @@ package com.marsel.wledplayer.player
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import org.json.JSONObject
 
 /**
@@ -59,6 +60,7 @@ object PlayListCommandParser {
         if (itemsArray.length() == 0) return null
 
         val items = ArrayList<MediaItem>(itemsArray.length())
+        val mirrors = HashMap<Int, List<String>>()
         for (i in 0 until itemsArray.length()) {
             val item = itemsArray.optJSONObject(i) ?: continue
             val uri = item.optString("uri").takeIf { it.isNotBlank() } ?: continue
@@ -78,12 +80,25 @@ object PlayListCommandParser {
             if (image != null) {
                 runCatching { meta.setArtworkUri(Uri.parse(image)) }
             }
-            items.add(
-                MediaItem.Builder()
-                    .setUri(Uri.parse(uri))
-                    .setMediaMetadata(meta.build())
-                    .build()
-            )
+            val builder = MediaItem.Builder()
+                .setUri(Uri.parse(uri))
+                .setMediaMetadata(meta.build())
+            // Источник может отдавать не манифест, а готовый файл (CDNVideoHub даёт MP4).
+            // Адреса у всех серий оканчиваются одинаково, поэтому тип берём из поля, а не угадываем
+            // по расширению: ExoPlayer без этого решил бы, что это HLS, и разбор бы упал.
+            mimeTypeOf(item.optString("mimeType"))?.let { builder.setMimeType(it) }
+            items.add(builder.build())
+
+            // Зеркала — запасные адреса той же серии (другая сборка того же источника).
+            // Пригодятся, когда основная ссылка перестала отвечать.
+            val mirrorArray = item.optJSONArray("mirrors")
+            if (mirrorArray != null) {
+                val list = ArrayList<String>(mirrorArray.length())
+                for (j in 0 until mirrorArray.length()) {
+                    mirrorArray.optString(j).takeIf { it.isNotBlank() }?.let { list.add(it) }
+                }
+                if (list.isNotEmpty()) mirrors[items.size - 1] = list
+            }
         }
         if (items.isEmpty()) return null
 
@@ -116,9 +131,39 @@ object PlayListCommandParser {
                 headers = headers,
                 returnResult = false,
                 movieTitle = title,
-                intentInfo = "playList origin=${ids.origin ?: "?"} items=${items.size}"
+                intentInfo = "playList origin=${ids.origin ?: "?"} items=${items.size}",
+                mirrors = mirrors
             ),
             ids = ids
         )
+    }
+
+    /**
+     * Поле "mimeType" → MIME-тип для MediaItem.
+     *
+     * Если поля нет — возвращаем null и ничего не задаём: именно так было раньше, поэтому
+     * Вокино, старые пульты и любые прежние плейлисты работают без изменений.
+     * Принимаем и короткие слова ("hls", "mp4"), и готовые MIME-типы.
+     */
+    private fun mimeTypeOf(raw: String?): String? {
+        val original = raw?.trim().orEmpty()
+        if (original.isEmpty() || original == "null") return null
+
+        // Сравниваем в нижнем регистре (MIME-типы регистронезависимы), но возвращаем
+        // КОНСТАНТУ ExoPlayer: он сверяет строки напрямую, и "application/x-mpegurl"
+        // в нижнем регистре с его "application/x-mpegURL" не совпал бы.
+        return when (original.lowercase()) {
+            "hls", "m3u8", "x-mpegurl", "application/x-mpegurl",
+            "vnd.apple.mpegurl", "application/vnd.apple.mpegurl" -> MimeTypes.APPLICATION_M3U8
+
+            "mpd", "dash", "dash+xml", "application/dash+xml" -> MimeTypes.APPLICATION_MPD
+
+            "mp4", "video/mp4" -> MimeTypes.VIDEO_MP4
+
+            "ts", "mpegts", "mp2t", "video/mp2t" -> MimeTypes.VIDEO_MP2T
+
+            // другой MIME-тип (в нём есть слэш, но мы его не знаем) — отдаём как прислали
+            else -> original.takeIf { it.contains("/") }
+        }
     }
 }

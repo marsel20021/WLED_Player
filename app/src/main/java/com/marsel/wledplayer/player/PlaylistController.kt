@@ -2,6 +2,7 @@ package com.marsel.wledplayer.player
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
@@ -80,6 +81,9 @@ class PlaylistController(private val activity: Activity) {
             private var retries = 0
             private var lastErrorAt = 0L
 
+            /** Адреса, которые уже не сработали: к ним больше не возвращаемся. */
+            private val deadUris = HashSet<String>()
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retries = 0
             }
@@ -96,11 +100,17 @@ class PlaylistController(private val activity: Activity) {
                 if (now - lastErrorAt > RETRY_RESET_MS) retries = 0
                 lastErrorAt = now
 
+                // Не сетевая поломка — источник отдал не то, что заявлено (не тот формат,
+                // битый манифест). Повторы тут бесполезны: сразу берём запасную ссылку.
+                if (!isNetworkError(error) && switchToMirror(player, playlist, deadUris)) return
+
                 if (isNetworkError(error) && retries < MAX_RECOVERY_RETRIES) {
                     retries++
                     Log.w(TAG, "Поток прервался, переподключаюсь ($retries из $MAX_RECOVERY_RETRIES)", error)
                     Toast.makeText(activity, "Поток прервался, переподключаюсь…", Toast.LENGTH_SHORT).show()
                     player.prepare() // продолжит с того же места
+                } else if (switchToMirror(player, playlist, deadUris)) {
+                    retries = 0
                 } else if (playlist.returnResult) {
                     finishWithResult(player, Activity.RESULT_FIRST_USER, "error", includePosition = true)
                 }
@@ -111,6 +121,44 @@ class PlaylistController(private val activity: Activity) {
     /** Ошибки ввода-вывода (обрыв сети, сервер не ответил) исправимы повторной попыткой. */
     private fun isNetworkError(error: PlaybackException): Boolean =
         error.errorCode in IO_ERROR_CODES
+
+    /**
+     * Переключиться на запасную ссылку той же серии. Возвращает true, если переключились.
+     *
+     * Зачем: у одного источника бывает несколько сборок, и одна может отвалиться (сервер
+     * выключился, ссылка протухла, канал не тот). Раньше плеер в этом случае показывал ошибку;
+     * теперь сначала пробует остальные адреса этой же серии из поля "mirrors".
+     * Уже неподошедшие адреса запоминаем — по кругу не ходим.
+     */
+    private fun switchToMirror(
+        player: ExoPlayer,
+        playlist: IncomingPlaylist,
+        dead: MutableSet<String>
+    ): Boolean {
+        val index = player.currentMediaItemIndex
+        val current = player.currentMediaItem ?: return false
+        val currentUri = current.localConfiguration?.uri?.toString() ?: return false
+        dead.add(currentUri)
+
+        val next = playlist.mirrors[index]?.firstOrNull { it !in dead } ?: return false
+        val position = player.currentPosition.coerceAtLeast(0L)
+
+        Log.w(TAG, "ссылка не заиграла, беру запасную: ${next.take(70)}")
+        Toast.makeText(activity, "Ссылка не заиграла, пробую другую…", Toast.LENGTH_SHORT).show()
+
+        runCatching {
+            player.replaceMediaItem(
+                index,
+                current.buildUpon().setUri(Uri.parse(next)).build()
+            )
+            player.seekTo(index, position)
+            player.prepare()
+        }.onFailure {
+            Log.w(TAG, "запасную подставить не вышло", it)
+            return false
+        }
+        return true
+    }
 
     /** Вызывать при ручном закрытии (кнопка «назад»). */
     fun finishOnUserExit(player: ExoPlayer?, returnResult: Boolean) {
