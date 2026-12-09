@@ -189,6 +189,10 @@ class MainActivity : AppCompatActivity() {
     // Заголовки, с которыми собран текущий плеер: если Полка присылает другие, плеер пересобирается
     private var currentHeaders: Map<String, String>? = null
 
+    // Плейлист пришёл от Полки: тогда кадры серий и выбор сезона берём у неё, а не ищем сами.
+    // На пути Вокино флаг остаётся false — там всё работает как раньше.
+    private var fromPolka = false
+
     private lateinit var appPrefs: SharedPreferences
 
     // Закрытие плеера при выключении ТВ (режим ожидания)
@@ -398,6 +402,7 @@ class MainActivity : AppCompatActivity() {
             }
             movieTitle = cmd.playlist.movieTitle ?: movieTitle
             seriesIds = cmd.ids
+            fromPolka = true          # дальше кадры и сезоны — забота Полки
             intentInfo = cmd.playlist.intentInfo
             val p = player ?: return@runCatching
             playlistController?.start(p, cmd.playlist)
@@ -466,7 +471,7 @@ class MainActivity : AppCompatActivity() {
 
         // Сезон не удалось определить: спрашиваем один раз для этого списка серий
         val choice = state.seasonChoice
-        if (choice != null && choice.selected == null) {
+        if (choice != null && choice.selected == null && !fromPolka) {
             val key = choice.seasons.joinToString(",")
             if (seasonDialogFor != key && seasonDialog?.isShowing != true && !isFinishing) {
                 seasonDialogFor = key
@@ -482,6 +487,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Когда стал известен сериал и сезон - один раз грузим кадры серий. */
     private fun maybeLoadFrames() {
+        // Полка отдаёт серии и кадры сама — сами не ходим
+        if (fromPolka) return
         val c = skipController ?: return
         val info = c.currentSeries ?: return
         val season = c.currentSeason ?: return
@@ -562,8 +569,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Сезоны сериала для плашки-переключателя над лентой
-        val seasonList = skipController?.currentSeries?.seasonCounts?.keys?.sorted().orEmpty()
-        overlay.setSeasons(seasonList, skipController?.currentSeason, skipController?.state?.seasonsUnavailable == true)
+        val seasonList = if (fromPolka) emptyList()
+                         else skipController?.currentSeries?.seasonCounts?.keys?.sorted().orEmpty()
+        overlay.setSeasons(seasonList, skipController?.currentSeason,
+                           !fromPolka && skipController?.state?.seasonsUnavailable == true)
     }
 
     // OK на пульте: если на экране кнопка пропуска (или «Вернуть») и меню закрыто, нажимает её.
