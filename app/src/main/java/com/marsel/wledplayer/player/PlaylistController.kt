@@ -7,9 +7,12 @@ import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -92,6 +95,18 @@ class PlaylistController(private val activity: Activity) {
                 if (state == Player.STATE_ENDED && playlist.returnResult) {
                     finishWithResult(player, Activity.RESULT_OK, "playback_completion", includePosition = false)
                 }
+            }
+
+            /**
+             * Звук в HLS бывает ОТДЕЛЬНОЙ дорожкой (`#EXT-X-MEDIA:TYPE=AUDIO`, именно так отдаёт
+             * киного). На части устройств ExoPlayer такую дорожку НЕ выбирает: картинка идёт,
+             * звука нет, а в меню «Озвучка» пусто — ровно как «нет аудиодорожки».
+             * Поэтому: если у потока есть звуковые дорожки и ни одна не выбрана — выбираем сами
+             * (русскую, если она есть). Проверено 2026-12-10: у киного звук лежит именно дорожкой,
+             * видеосегменты идут без звука.
+             */
+            override fun onTracksChanged(tracks: Tracks) {
+                ensureAudioSelected(player)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -180,6 +195,34 @@ class PlaylistController(private val activity: Activity) {
         }
         activity.setResult(resultCode, resultIntent)
         activity.finish()
+    }
+
+    /**
+     * Выбрать звуковую дорожку, если ExoPlayer сам этого не сделал.
+     *
+     * Зачем: в HLS звук часто лежит отдельной дорожкой (аудиогруппа), и тогда от плеера
+     * требуется явный выбор. Когда он не сделан, видео идёт без звука, а список озвучек
+     * пуст — снаружи это выглядит как «в источнике нет звука».
+     */
+    private fun ensureAudioSelected(player: ExoPlayer) {
+        val audioGroups = player.currentTracks.groups.filter {
+            it.type == C.TRACK_TYPE_AUDIO && it.length > 0
+        }
+        if (audioGroups.isEmpty()) return
+        val anySelected = audioGroups.any { g -> (0 until g.length).any { g.isTrackSelected(it) } }
+        if (anySelected) return
+
+        // сначала русская дорожка, иначе первая доступная
+        val group = audioGroups.firstOrNull { g ->
+            (0 until g.length).any { g.getTrackFormat(it).language?.startsWith("ru") == true }
+        } ?: audioGroups.first()
+        val index = (0 until group.length).firstOrNull { group.isTrackSupported(it) } ?: return
+
+        Log.i(TAG, "звуковая дорожка не была выбрана — выбираю $index (язык=${group.getTrackFormat(index).language})")
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .build()
     }
 
     private companion object {
