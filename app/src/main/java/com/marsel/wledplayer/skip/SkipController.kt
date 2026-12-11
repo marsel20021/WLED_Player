@@ -38,6 +38,8 @@ class SkipController(
     private val engine = SkipEngine(
         cache = SkipCache(SharedPrefsStore(context)),
         lookup = { title, year -> series.lookup(title, year, overrides.table.find(title)) },
+        // путь Полки: если пришёл только imdb — добираем kpid именно так, без имени
+        byImdb = { imdb -> series.byImdb(imdb) },
         intro = { query -> hub.load(query) },
         runAsync = { job ->
             io.execute {

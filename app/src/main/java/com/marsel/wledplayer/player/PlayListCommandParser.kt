@@ -32,7 +32,16 @@ data class SeriesIds(
 /** Что прислали в команде "playList" — вместе с готовым плейлистом для плеера. */
 data class PlayListCommand(
     val playlist: IncomingPlaylist,
-    val ids: SeriesIds
+    val ids: SeriesIds,
+    /**
+     * ОРИГИНАЛЬНОЕ название (романдзи/англ.), если Полка его прислала.
+     *
+     * Зачем: кадры серий берутся из двух мест — Кинопоиск ПО kpid и, когда там пусто
+     * (у аниме это частый случай), Kitsu ПО НАЗВАНИЮ. А в поле title приходит русское
+     * название, и Kitsu по нему ничего не находит: проверено 2026-12-11 — «Голубая шкатулка»
+     * даёт пусто, «Ao no Hako» — аниме с кадрами серий.
+     */
+    val titleOriginal: String? = null
 )
 
 /**
@@ -134,7 +143,8 @@ object PlayListCommandParser {
                 intentInfo = "playList origin=${ids.origin ?: "?"} items=${items.size}",
                 mirrors = mirrors
             ),
-            ids = ids
+            ids = ids,
+            titleOriginal = json.optString("titleOriginal").takeIf { it.isNotBlank() && it != "null" }
         )
     }
 

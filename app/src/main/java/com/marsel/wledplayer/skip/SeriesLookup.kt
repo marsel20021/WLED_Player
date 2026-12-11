@@ -178,6 +178,88 @@ class SeriesLookup(
         else -> SeriesLookupResult.Failed("Кинопоиск ответил HTTP $code")
     }
 
+    /**
+     * Серии и сезоны ПО IMDb — без имени. Так работает путь Полки: она присылает id,
+     * а не название, и по названию искать нельзя (одноимённые сериалы, ремейки, годы).
+     *
+     * Зачем нужен именно kpid: кадры серий в плеере грузятся из Кинопоиска по kpid
+     * (`/v1.4/season?movieId=`), а автоскипы — по IMDb. То есть для полного набора
+     * нужны оба, и если Полка дала только imdb — kpid добираем здесь.
+     *
+     * Порядок: unofficial API (`?imdbId=`) → dev API (`?externalId.imdb=`, форма `imdb=`
+     * там НЕ фильтрует, проверено 2026-12-11) → сезоны по найденному kpid.
+     */
+    fun byImdb(imdb: String): SeriesLookupResult {
+        if (!KinopoiskParser.isImdbId(imdb)) return SeriesLookupResult.NotFound
+        var kpid = 0
+        var title: String? = null
+        var year: Int? = null
+        var poster: String? = null
+
+        if (token.isNotBlank()) {
+            try {
+                val r = SkipHttp.get("$BASE/v2.2/films?imdbId=$imdb", mapOf("X-API-KEY" to token))
+                if (r.code in 200..299) {
+                    val items = JSONObject(r.body).optJSONArray("items")
+                    for (i in 0 until (items?.length() ?: 0)) {
+                        val o = items!!.optJSONObject(i) ?: continue
+                        val id = o.optInt("kinopoiskId", 0)
+                        if (id <= 0) continue
+                        kpid = id
+                        title = o.optString("nameRu").takeIf { it.isNotBlank() }
+                            ?: o.optString("nameEn").takeIf { it.isNotBlank() }
+                        year = o.optString("year").toIntOrNull()
+                        poster = o.optString("posterUrlPreview").takeIf { it.isNotBlank() }
+                            ?: o.optString("posterUrl").takeIf { it.isNotBlank() }
+                        break
+                    }
+                } else {
+                    failure(r.code)?.let { if (it.quota) return it }
+                }
+            } catch (e: IOException) {
+                return SeriesLookupResult.Failed("нет сети: ${e.message}")
+            }
+        }
+
+        if (kpid == 0 && devToken.isNotBlank()) {
+            try {
+                val r = SkipHttp.get(
+                    "$BASE_DEV/movie?externalId.imdb=$imdb&limit=1",
+                    mapOf("X-API-KEY" to devToken)
+                )
+                if (r.code in 200..299) {
+                    val doc = JSONObject(r.body).optJSONArray("docs")?.optJSONObject(0)
+                    val id = doc?.optInt("id", 0) ?: 0
+                    if (id > 0) {
+                        kpid = id
+                        title = doc?.optString("name")?.takeIf { it.isNotBlank() }
+                            ?: doc?.optString("alternativeName")?.takeIf { it.isNotBlank() }
+                        year = doc?.optString("year")?.toIntOrNull()
+                        poster = doc?.optJSONObject("poster")?.optString("previewUrl")?.takeIf { it.isNotBlank() }
+                    }
+                }
+            } catch (e: IOException) {
+                return SeriesLookupResult.Failed("нет сети: ${e.message}")
+            }
+        }
+
+        if (kpid == 0) return SeriesLookupResult.NotFound
+
+        // сезоны — по kpid: они нужны и для выбора сезона, и для ленты серий
+        return try {
+            val counts = if (token.isNotBlank()) {
+                val seasonsResp = SkipHttp.get("$BASE/v2.2/films/$kpid/seasons", mapOf("X-API-KEY" to token))
+                failure(seasonsResp.code)?.let { return it }
+                KinopoiskParser.parseSeasons(seasonsResp.body)
+            } else emptyMap()
+            SeriesLookupResult.Found(
+                SeriesInfo(kpid, imdb, title ?: imdb, year, counts, poster)
+            )
+        } catch (e: IOException) {
+            SeriesLookupResult.Failed("нет сети: ${e.message}")
+        }
+    }
+
     private companion object {
         const val BASE = "https://kinopoiskapiunofficial.tech/api"
         const val BASE_DEV = "https://api.kinopoisk.dev/v1.4"

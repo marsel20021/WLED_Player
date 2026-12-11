@@ -71,7 +71,12 @@ class SkipEngine(
     private val actions: SkipActions,
     private val log: (String) -> Unit = {},
     /** Подпись поправки из таблицы для этого названия. Пусто, если поправки нет. */
-    private val overrideSig: (title: String) -> String = { "" }
+    private val overrideSig: (title: String) -> String = { "" },
+    /**
+     * Добрать сериал ПО IMDb — без имени. Срабатывает на пути Полки, когда она прислала
+     * только imdb: кадры серий грузятся из Кинопоиска по kpid, а его надо найти.
+     */
+    private val byImdb: (String) -> SeriesLookupResult = { SeriesLookupResult.NotFound }
 ) {
     private enum class Load { NONE, LOADING, READY, MISSING, FAILED }
 
@@ -278,25 +283,40 @@ class SkipEngine(
     }
 
     private fun ensureSeries(sid: String, q: PosterQuery, ids: SeriesIds?, episodeCount: Int) {
-        // Полка присылает id вместе с плейлистом — искать по названию не нужно вовсе: именно
-        // этот поиск и был главным источником промахов (одноимённые сериалы, ремейки, годы).
-        // Вокино id не присылает, поэтому там всё работает ровно как раньше.
-        // Берём id, только если по ним РЕАЛЬНО можно искать таймкоды: источникам нужен
-        // IMDb или Кинопоиск. Одного anilistId мало (у аниме-карточек Полки часто только он),
-        // и тогда мы обязаны оставить прежний поиск по названию, иначе скипы просто пропадут.
-        val usableIds = ids != null && (ids.imdbId != null || (ids.kinopoiskId ?: 0) > 0)
-        if (usableIds) {
+        // ПУТЬ ПОЛКИ: она присылает id, и по названию тут искать НЕЛЬЗЯ — именно этот поиск
+        // и был главным источником промахов (одноимённые сериалы, ремейки, годы).
+        // Порядок, как просил пользователь (2026-12-11):
+        //   1) kpid есть → берём сразу, ничего не спрашиваем;
+        //   2) только imdb → достаём kpid ПО IMDb: кадры серий грузятся именно по kpid;
+        //   3) и то, и другое мимо → оставляем imdb как есть (по нему работают автоскипы),
+        //      а имя ищем только в самом конце, как запасной путь;
+        // Путь Вокино (id нет) — всё как раньше: поиск по названию.
+        val hasIds = ids != null && (ids.imdbId != null || (ids.kinopoiskId ?: 0) > 0)
+        if (hasIds) {
             val season = ids!!.season?.takeIf { it > 0 } ?: 1
-            series = SeriesInfo(
-                kinopoiskId = ids.kinopoiskId ?: 0,
-                imdbId = ids.imdbId,
-                title = q.title,
-                year = q.year,
-                seasonCounts = mapOf(season to episodeCount)
-            )
-            seriesState = Load.READY
-            seriesFails = 0
-            log("сериал взят из id Полки: kp=${ids.kinopoiskId ?: 0} imdb=${ids.imdbId ?: "-"} сезон=$season")
+            val kpid = ids.kinopoiskId ?: 0
+            if (kpid > 0) {
+                series = SeriesInfo(
+                    kinopoiskId = kpid,
+                    imdbId = ids.imdbId,
+                    title = q.title,
+                    year = q.year,
+                    seasonCounts = mapOf(season to episodeCount)
+                )
+                seriesState = Load.READY
+                seriesFails = 0
+                log("сериал взят из id Полки: kp=$kpid imdb=${ids.imdbId ?: "-"} сезон=$season")
+                return
+            }
+            // kpid нет — добываем его по imdb (один запрос), без этого не будет кадров серий
+            if (seriesState == Load.NONE) {
+                seriesState = Load.LOADING
+                val imdb = ids.imdbId!!
+                runAsync {
+                    val result = byImdb(imdb)
+                    post { onSeriesByImdb(sid, season, episodeCount, ids, result) }
+                }
+            }
             return
         }
         if (seriesState == Load.FAILED && now >= seriesRetryAt) seriesState = Load.NONE
@@ -320,6 +340,37 @@ class SkipEngine(
         runAsync {
             val result = lookup(q.title, q.year)
             post { onSeries(sid, cacheKey, result) }
+        }
+    }
+
+    /**
+     * Результат добора kpid ПО IMDb (путь Полки, когда она дала только imdb).
+     *
+     * Вышло — берём найденный kpid (тогда работают и кадры серий, и автоскипы).
+     * Не вышло — оставляем imdb, который уже есть: автоскипы по нему всё равно работают,
+     * а имя искать не начинаем (именно от этого поиска мы уходим).
+     */
+    private fun onSeriesByImdb(sid: String, season: Int, episodeCount: Int,
+                              ids: SeriesIds, result: SeriesLookupResult) {
+        if (sid != seriesId) return
+        when (result) {
+            is SeriesLookupResult.Found -> {
+                series = result.info.copy(seasonCounts = mapOf(season to episodeCount))
+                seriesState = Load.READY
+                seriesFails = 0
+                log("kpid добыт по imdb: kp=${result.info.kinopoiskId} imdb=${result.info.imdbId ?: "-"}")
+            }
+            else -> {
+                series = SeriesInfo(
+                    kinopoiskId = 0,
+                    imdbId = ids.imdbId,
+                    title = ids.translation ?: "",
+                    year = null,
+                    seasonCounts = mapOf(season to episodeCount)
+                )
+                seriesState = Load.READY
+                log("kpid по imdb не нашёлся — играем по imdb (кадры возьмёт Kitsu)")
+            }
         }
     }
 

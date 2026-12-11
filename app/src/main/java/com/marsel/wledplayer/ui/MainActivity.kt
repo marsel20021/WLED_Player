@@ -186,6 +186,8 @@ class MainActivity : AppCompatActivity() {
 
     // Опознавательные знаки тайтла от Полки/пульта: избавляют от поиска сериала по названию
     private var seriesIds: SeriesIds? = null
+    // Оригинальное название от Полки: по нему Kitsu отдаёт кадры серий (по русскому — нет)
+    private var titleOriginal: String? = null
     // Заголовки, с которыми собран текущий плеер: если Полка присылает другие, плеер пересобирается
     private var currentHeaders: Map<String, String>? = null
 
@@ -405,6 +407,7 @@ class MainActivity : AppCompatActivity() {
             }
             movieTitle = cmd.playlist.movieTitle ?: movieTitle
             seriesIds = cmd.ids
+            titleOriginal = cmd.titleOriginal ?: titleOriginal
             // Сезон приходит от Полки достоверно, поэтому свой диалог «какой это сезон»
             // и свою строку сезонов не показываем. Кадры серий при этом грузим сами.
             fromPolka = true
@@ -502,7 +505,7 @@ class MainActivity : AppCompatActivity() {
         if (SystemClock.elapsedRealtime() < framesRetryAt) return
         framesFor = key
         frames = emptyList()
-        val titles = listOfNotNull(info.title, movieTitle)
+        val titles = listOfNotNull(info.title, movieTitle, titleOriginal).distinct()
         frameIo.execute {
             val result = try {
                 framesRepo.load(info.kinopoiskId, titles, info.year, season)
