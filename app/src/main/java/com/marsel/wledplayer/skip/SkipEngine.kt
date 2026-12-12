@@ -291,7 +291,11 @@ class SkipEngine(
         //   3) и то, и другое мимо → оставляем imdb как есть (по нему работают автоскипы),
         //      а имя ищем только в самом конце, как запасной путь;
         // Путь Вокино (id нет) — всё как раньше: поиск по названию.
-        val hasIds = ids != null && (ids.imdbId != null || (ids.kinopoiskId ?: 0) > 0)
+        // Своими id считаем не только kpid/imdb: у аниме часто есть ТОЛЬКО MAL
+        // (у Anixart id релиза и есть MAL). Раньше такой плейлист уходил на поиск
+        // по названию — и скипы вторых сезонов брались от первого.
+        val hasIds = ids != null &&
+            (ids.imdbId != null || (ids.kinopoiskId ?: 0) > 0 || (ids.shikimoriId ?: 0) > 0)
         if (hasIds) {
             val season = ids!!.season?.takeIf { it > 0 } ?: 1
             val kpid = ids.kinopoiskId ?: 0
@@ -311,15 +315,32 @@ class SkipEngine(
                 log("сериал взят из id Полки: kp=$kpid imdb=${ids.imdbId ?: "-"} сезон=$season")
                 return
             }
-            // kpid нет — добываем его по imdb (один запрос), без этого не будет кадров серий
-            if (seriesState == Load.NONE) {
-                seriesState = Load.LOADING
-                val imdb = ids.imdbId!!
-                runAsync {
-                    val result = byImdb(imdb)
-                    post { onSeriesByImdb(sid, season, episodeCount, ids, result) }
+            // kpid нет, но есть imdb — добываем kpid по нему: кадры серий грузятся именно по kpid
+            if (ids.imdbId != null) {
+                if (seriesState == Load.NONE) {
+                    seriesState = Load.LOADING
+                    val imdb = ids.imdbId
+                    runAsync {
+                        val result = byImdb(imdb)
+                        post { onSeriesByImdb(sid, season, episodeCount, ids, result) }
+                    }
                 }
+                return
             }
+            // Остался только MAL — сериал берём как есть. Кадров не будет (они грузятся
+            // по kpid), но скипы работают, а именно они тут и нужны. По названию НЕ ищем:
+            // именно этот поиск и давал чужие сезоны.
+            series = SeriesInfo(
+                kinopoiskId = 0,
+                imdbId = null,
+                title = q.title,
+                year = q.year,
+                seasonCounts = mapOf(season to episodeCount),
+                malId = ids.shikimoriId
+            )
+            seriesState = Load.READY
+            seriesFails = 0
+            log("сериал взят из id Полки: только mal=${ids.shikimoriId} сезон=$season (кадров не будет)")
             return
         }
         if (seriesState == Load.FAILED && now >= seriesRetryAt) seriesState = Load.NONE

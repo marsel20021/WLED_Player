@@ -500,6 +500,9 @@ class MainActivity : AppCompatActivity() {
         val c = skipController ?: return
         val info = c.currentSeries ?: return
         val season = c.currentSeason ?: return
+        // kpid = 0 значит, что у тайтла его нет (аниме с одним MAL): кадры грузятся
+        // из Кинопоиска именно по kpid, поэтому без него просто не грузим
+        if (info.kinopoiskId <= 0) return
         val key = "${info.kinopoiskId}:$season"
         if (key == framesFor) return
         if (SystemClock.elapsedRealtime() < framesRetryAt) return
