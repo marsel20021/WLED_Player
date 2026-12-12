@@ -11,11 +11,11 @@ import java.net.URLEncoder
  * Сервис знает только аниме — значит заодно это и проверка «да, это аниме».
  * Названия кэшируем, включая неудачные поиски: за один сезон спрашивают много раз.
  */
-class ShikimoriIds {
+open class ShikimoriIds {
 
     private val cache = HashMap<String, Int?>()
 
-    fun malId(title: String, year: Int?): Int? {
+    open fun malId(title: String, year: Int?): Int? {
         if (title.isBlank()) return null
         val key = KinopoiskParser.norm(title) + "|" + (year ?: 0)
         if (cache.containsKey(key)) return cache[key]
