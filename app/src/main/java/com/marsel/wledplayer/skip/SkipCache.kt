@@ -61,7 +61,10 @@ class SkipCache(
     // ---------- тайм-коды серии ----------
 
     /** Ключ серии: сериал + сезон + серия. По IMDb не привязываемся — аниме бывает без него. */
-    fun timelineKey(seriesKey: String, season: Int, episode: Int): String = "t3:$seriesKey:$season:$episode"
+    // t4 — версия поднята 2026-12-12: до этого таймкоды вторых сезонов аниме
+    // брались по MAL первого сезона (AniSkip искался по названию). Старые записи
+    // кэша надо выбросить, иначе фикс не будет виден до истечения TTL (30 дней).
+    fun timelineKey(seriesKey: String, season: Int, episode: Int): String = "t4:$seriesKey:$season:$episode"
 
     fun getTimeline(key: String): Cached<SkipTimeline> = read(key, TIMELINE_TTL_MS) { v ->
         val o = v as? JSONObject ?: return@read null

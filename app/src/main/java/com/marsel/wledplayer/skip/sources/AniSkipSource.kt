@@ -16,10 +16,16 @@ class AniSkipSource(private val ids: ShikimoriIds = ShikimoriIds()) : TimecodeSo
 
     override val id = SourceId.ANI_SKIP
 
-    override fun appliesTo(query: EpisodeQuery) = query.title.isNotBlank()
+    override fun appliesTo(query: EpisodeQuery) = query.title.isNotBlank() || query.malId != null
 
     override fun fetch(query: EpisodeQuery): SourceReply {
-        val malId = ids.malId(query.title, query.year) ?: return SourceReply.Empty
+        // MAL БЕРЁМ ИЗ ПОЛКИ, А НЕ ПОИСКОМ ПО НАЗВАНИЮ.
+        // Поиск по названию всегда отдаёт ПЕРВЫЙ сезон (Shikimori возвращает первый
+        // результат, а названия у сезонов одинаковые) — из-за этого у вторых сезонов
+        // скипы брались от первого. Если id пришёл вместе с плейлистом — доверяем ему.
+        // Поиск по названию остаётся только как запасной путь: он нужен для интента
+        // Вокино, где id тайтла нет по определению.
+        val malId = query.malId ?: ids.malId(query.title, query.year) ?: return SourceReply.Empty
         val seconds = if (query.durationMs > 0) query.durationMs / 1000 else 0
         val types = TYPES.joinToString("&") { "types[]=$it" }
         val url = "$BASE/$malId/${query.episode}?$types&episodeLength=$seconds"

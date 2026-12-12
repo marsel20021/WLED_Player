@@ -301,7 +301,10 @@ class SkipEngine(
                     imdbId = ids.imdbId,
                     title = q.title,
                     year = q.year,
-                    seasonCounts = mapOf(season to episodeCount)
+                    seasonCounts = mapOf(season to episodeCount),
+                    // MAL из Полки: у каждого сезона аниме свой MAL, и AniSkip должен
+                    // спрашивать именно его, а не искать по названию
+                    malId = ids.shikimoriId
                 )
                 seriesState = Load.READY
                 seriesFails = 0
@@ -355,7 +358,12 @@ class SkipEngine(
         if (sid != seriesId) return
         when (result) {
             is SeriesLookupResult.Found -> {
-                series = result.info.copy(seasonCounts = mapOf(season to episodeCount))
+                series = result.info.copy(
+                    seasonCounts = mapOf(season to episodeCount),
+                    // id Полки важнее всего, что нашлось поиском: MAL нужен AniSkip,
+                    // и он у каждого сезона свой
+                    malId = ids.shikimoriId ?: result.info.malId
+                )
                 seriesState = Load.READY
                 seriesFails = 0
                 log("kpid добыт по imdb: kp=${result.info.kinopoiskId} imdb=${result.info.imdbId ?: "-"}")
@@ -418,6 +426,10 @@ class SkipEngine(
             year = info.year,
             season = season,
             episode = episode,
+            // MAL берём из карточки сериала (он пришёл из Полки вместе с плейлистом).
+            // Это и есть фикс вторых сезонов: AniSkip спрашивает нужный сезон,
+            // а не ищет по названию, где всегда отвечает первый.
+            malId = info.malId,
             durationMs = durationMs
         )
         runAsync {

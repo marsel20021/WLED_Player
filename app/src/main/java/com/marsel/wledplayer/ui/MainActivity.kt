@@ -754,8 +754,13 @@ class MainActivity : AppCompatActivity() {
                                     state.put("seriesTitle", movieTitle ?: "")
                                     state.putNullable("season", skipController?.currentSeason ?: seriesIds?.season)
                                     state.putNullable("episode", EpisodeParser.parse(player?.mediaMetadata?.title?.toString())?.episode)
-                                    state.putNullable("kinopoiskId", skipController?.currentSeries?.kinopoiskId ?: seriesIds?.kinopoiskId)
-                                    state.putNullable("imdbId", skipController?.currentSeries?.imdbId ?: seriesIds?.imdbId)
+                                    // id от Полки главнее того, что плеер нашёл сам: у неё точные
+                                    // значения на каждый сезон (у аниме свой MAL на сезон), а своё
+                                    // найденное может оказаться чужим сезоном или ремейком.
+                                    state.putNullable("kinopoiskId", seriesIds?.kinopoiskId ?: skipController?.currentSeries?.kinopoiskId)
+                                    state.putNullable("imdbId", seriesIds?.imdbId ?: skipController?.currentSeries?.imdbId)
+                                    state.putNullable("malId", seriesIds?.shikimoriId ?: skipController?.currentSeries?.malId)
+                                    state.putNullable("shikimoriId", seriesIds?.shikimoriId ?: skipController?.currentSeries?.malId)
                                     state.putNullable("translation", seriesIds?.translation)
                                     state.putNullable("origin", seriesIds?.origin)
                                     state.put("ended", player?.playbackState == Player.STATE_ENDED)

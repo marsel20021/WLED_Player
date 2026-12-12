@@ -12,7 +12,13 @@ data class SeriesInfo(
     val title: String,
     val year: Int?,
     val seasonCounts: Map<Int, Int>,
-    val posterUrl: String? = null
+    val posterUrl: String? = null,
+    /**
+     * MAL id, если его прислала Полка. У AniSkip разметка привязана к MAL,
+     * и у каждого сезона аниме СВОЙ MAL — без этого поля плеер искал MAL по названию
+     * и всегда попадал на первый сезон.
+     */
+    val malId: Int? = null
 )
 
 sealed interface SeriesLookupResult {
